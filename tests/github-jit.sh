@@ -15,18 +15,21 @@ gh_api_pages() {
   case "$1" in
     *status=queued*) printf '%s\n' '{"workflow_runs":[{"id":11}]}' ;;
     *status=in_progress*) printf '%s\n' '{"workflow_runs":[{"id":11},{"id":22}]}' ;;
-    */11/jobs*) printf '%s\n' '{"jobs":[{"id":41,"status":"queued","labels":["X64","Self-Hosted","ARCON"],"created_at":"2026-04-01"},{"id":42,"status":"queued","labels":["ubuntu-latest"]},{"id":43,"status":"queued","labels":["self-hosted","gpu"]},{"id":44,"status":"in_progress","labels":["self-hosted","arcon"]}]}' ;;
+    */11/jobs*) printf '%s\n' '{"jobs":[{"id":41,"status":"queued","labels":["X64","Self-Hosted","ARCON"],"created_at":"2026-04-01"},{"id":42,"status":"queued","labels":["ubuntu-latest"]},{"id":43,"status":"queued","labels":["self-hosted","gpu"]},{"id":44,"status":"in_progress","runner_name":"alpha-1","name":"Build image","steps":[{"name":"Checkout","status":"completed"},{"name":"Build layers","status":"in_progress"}]}]}' ;;
     */22/jobs*) printf '%s\n' '{"jobs":[{"id":45,"status":"queued","labels":["self-hosted","build"],"created_at":"2026-04-02"}]}' ;;
     *) return 1 ;;
   esac
 }
 labels="$(jit_label_set)"
 [ "$(jq length <<< "$labels")" = 5 ]
-[ "$(jit_list_jobs owner/alpha "$labels" | jq -sc 'map(.id) | unique')" = '[41,45]' ]
+[ "$(jit_list_jobs owner/alpha "$labels" | jq -sc 'map(select(.status == "queued") | .id) | unique')" = '[41,45]' ]
 declare -A JIT_IDLE=([owner/alpha]=2)
+JIT_WORKERS='[{"repository":"owner/alpha","name":"alpha-1","phase":"Running job"},{"repository":"owner/beta","name":"alpha-1","phase":"Waiting for a job"}]'
 jit_candidate "$labels"
 [ "$JIT_CANDIDATE" = owner/beta ]
 [ "$JIT_QUEUED" = 4 ]
+jq -e '.[0].job == "Build image" and .[0].step == "Build layers" and .[1].job == null' <<< "$JIT_WORKERS" >/dev/null
+JIT_WORKERS='[]'
 JIT_IDLE=()
 echo 100 > "$JIT_STATE/served.owner+alpha"
 jit_candidate "$labels"

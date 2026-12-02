@@ -12,11 +12,12 @@ Tag="server"
 <?php include_once '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-core.php'; ?>
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
+<div id="crf-fleet-loading" class="crf-banner crf-muted" role="status">Loading fleet status…</div>
 <div id="crf-jit" class="crf-banner crf-jit-status" style="display:none" role="status"></div>
 <ul id="crf-jit-workers" class="crf-jit-slots" style="display:none" aria-label="JIT runner slots"></ul>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
 
-<div class="crf-stats" id="crf-stats">
+<div class="crf-stats" id="crf-stats" style="display:none">
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Runners up</span><span class="crf-stat-value" id="crf-s-up">&ndash;</span></div></uui-card-wrapper>
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Busy</span><span class="crf-stat-value crf-c-busy" id="crf-s-busy">&ndash;</span></div></uui-card-wrapper>
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Idle</span><span class="crf-stat-value crf-c-ok" id="crf-s-idle">&ndash;</span></div></uui-card-wrapper>
@@ -26,16 +27,16 @@ Tag="server"
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Cache</span><span class="crf-stat-value" id="crf-s-cache">&ndash;</span><a class="crf-cache-clear" id="crf-cache-clear" href="javascript:void(0)" role="button" onclick="crfCacheClear()">Clear caches</a></div></uui-card-wrapper>
 </div>
 
-<div class="crf-toolbar">
+<div class="crf-toolbar" id="crf-fleet-toolbar">
   <uui-button id="crf-fleet-start" size="xs" onclick="crfAction('start')">Start</uui-button>
   <uui-button variant="secondary" size="xs" onclick="crfAction('stop')">Stop</uui-button>
   <uui-button variant="secondary" size="xs" onclick="crfAction('restart')">Restart</uui-button>
   <uui-button variant="outline" size="xs" onclick="crfAction('validate')">Validate (no token)</uui-button>
-  <span class="crf-scale" id="crf-static-scale">Scale to <input type="number" id="crf-n" min="0" max="20" value="4">
+  <span class="crf-scale" id="crf-static-scale" style="display:none">Scale to <input type="number" id="crf-n" min="0" max="20" value="4">
   <uui-button variant="secondary" size="xs" onclick="crfScale()">Scale</uui-button></span>
 </div>
 
-<div class="crf-bays" id="crf-static-bays">
+<div class="crf-bays" id="crf-static-bays" style="display:none">
   <div class="crf-bay crf-bay-head">
     <span></span><span>Runner</span><span>Phase</span><span>Job</span><span>CPU</span><span>Memory</span><span></span>
   </div>
@@ -51,7 +52,7 @@ Tag="server"
   <span class="crf-rs-seg crf-muted" id="crf-rs-total">&ndash; total across configured projects</span>
 </div>
 
-<div class="crf-recommendations" id="crf-recommendations" aria-live="polite">
+<div class="crf-recommendations" id="crf-recommendations" style="display:none" aria-live="polite">
   <div class="crf-rec-head"><span>Job-weight recommendations</span><span class="crf-muted">live advisory</span></div>
   <div id="crf-rec-body" class="crf-muted">Collecting live job context...</div>
 </div>
@@ -78,10 +79,12 @@ Tag="server"
   .crf-stat-value{font-size:22px;font-weight:500;line-height:1.05;color:var(--text-color)}
   .crf-stat-small{font-size:13px;color:var(--text-color);margin-top:1px;line-height:1.3}
   .crf-c-ok{color:var(--crf-ok)}.crf-c-busy{color:var(--crf-busy)}
-  .crf-jit-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;list-style:none;padding:0;margin:6px 0 8px}
-  .crf-jit-slots li{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;overflow-wrap:anywhere}
-  .crf-jit-status>*{margin-inline-end:8px}
-  .crf-jit-tag{display:inline-block;justify-self:start;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-size:12px;font-weight:600;background:color-mix(in srgb,currentColor 10%,transparent)}
+  .crf-jit-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:8px;list-style:none;padding:0;margin:6px 0 8px;width:100%;min-width:0;box-sizing:border-box}
+  .crf-jit-slots li{display:grid;grid-template-rows:auto 1fr auto;gap:4px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;min-width:0;overflow-wrap:anywhere}
+  .crf-jit-slot-detail>*{display:block}
+  .crf-jit-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+  .crf-jit-detail{margin-top:5px;overflow-wrap:anywhere}
+  .crf-jit-tag{display:inline-block;justify-self:start;align-self:start;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-size:12px;font-weight:600;line-height:1.35;background:color-mix(in srgb,currentColor 10%,transparent)}
   .crf-jit-tag-ok{color:var(--crf-ok)}
   .crf-jit-tag-busy{color:var(--crf-busy)}
   .crf-cache-clear{font-size:11px;color:var(--link-text-color);text-decoration:none;margin-top:3px;cursor:pointer;width:fit-content}
@@ -140,7 +143,7 @@ Tag="server"
    backgrounded browser tab; offsetParent covers the inactive dynamix sub-tab
    (all tabs share one document, so document.hidden stays false on Settings/Image
    while Fleet's pollers would otherwise keep hitting docker on the NAS). */
-function crfFleetActive(){ const b=document.getElementById('crf-bays-body'); return !document.hidden && !!b && b.offsetParent!==null; }
+function crfFleetActive(){ const toolbar=document.getElementById('crf-fleet-toolbar'); return !document.hidden && !!toolbar && toolbar.offsetParent!==null; }
 let crfUserLog=false;
 function crfLog(o){ crfUserLog=true; document.getElementById('crf-log').innerHTML = crfColorize(o.log||JSON.stringify(o)); }
 /* Until the user triggers an action, the Fleet log shows live farm activity
@@ -294,17 +297,33 @@ function crfRenderJit(d){
   const startButton=document.getElementById('crf-fleet-start');
   startButton.disabled=starting||started;
   startButton.textContent=started?'Started':starting?'Starting…':'Start';
-  const detail=state==='started'||state==='draining'
+  let detail=state==='started'||state==='draining'
     ? schedule.reason
     : state==='stopped'?'Use Start to resume polling for GitHub jobs.':'';
+  if(detail==='No uncovered jobs match the configured labels'){
+    detail=schedule.queued>0?'Queued jobs already have runners starting or waiting':'Waiting for a matching GitHub job';
+  }
   const queued=state==='started'&&schedule.queued>=0?' · '+schedule.queued+' matching queued':'';
   const heading=document.createElement('strong');
   heading.textContent='Dynamic JIT';
   const summary=document.createElement('span');
-  summary.textContent=active+' / '+limit+' allocated'+queued
-    +(!starting&&detail?' · '+detail+(schedule.repository?' ('+schedule.repository+')':''):'')
-    +(!starting&&schedule?.updated?' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString():'');
-  banner.replaceChildren(heading,crfJitTag(title,started?'ok':starting||state==='draining'?'busy':''),summary);
+  summary.textContent=active+' / '+limit+' allocated'+queued;
+  const header=document.createElement('div');
+  header.className='crf-jit-heading';
+  header.append(heading,crfJitTag(title,started?'ok':starting||state==='draining'?'busy':''),summary);
+  if(!starting&&schedule?.updated){
+    const updated=document.createElement('span');
+    updated.className='crf-muted';
+    updated.textContent='Updated '+new Date(schedule.updated*1000).toLocaleTimeString();
+    header.append(updated);
+  }
+  banner.replaceChildren(header);
+  if(!starting&&detail){
+    const decision=document.createElement('div');
+    decision.className='crf-jit-detail';
+    decision.textContent=detail+(schedule.repository?' ('+schedule.repository+')':'');
+    banner.append(decision);
+  }
   const count=Math.max(limit,active);
   const rows=Array.from({length:count},(_,index)=>{
     const worker=report[index];
@@ -315,12 +334,26 @@ function crfRenderJit(d){
     const name=document.createElement('strong');
     name.textContent=worker?.name||'Slot '+(index+1);
     row.append(name);
+    const workerDetail=document.createElement('div');
+    workerDetail.className='crf-jit-slot-detail';
     if(worker){
       const repo=document.createElement('span');
       repo.textContent=worker.repository;
       repo.className='crf-muted';
-      row.append(repo);
+      workerDetail.append(repo);
+      if(worker.job){
+        const job=document.createElement('span');
+        job.textContent=worker.job;
+        workerDetail.append(job);
+      }
+      if(worker.step){
+        const step=document.createElement('span');
+        step.className='crf-muted';
+        step.textContent=worker.step;
+        workerDetail.append(step);
+      }
     }
+    row.append(workerDetail);
     row.append(crfJitTag(phase,phase==='Running job'?'ok':worker||index<active?'busy':''));
     return row;
   });
@@ -332,8 +365,11 @@ function crfRefresh(){
   // outstanding, so a slow backend can't spiral into overlapping polls.
   if(!crfFleetActive() || window.__crfBusyStatus) return;
   window.__crfBusyStatus=true;
-  crfPost({action:'status-json'}).then(d=>{
+  const request=new AbortController();
+  const timeout=setTimeout(()=>request.abort(),15000);
+  crfPost({action:'status-json'},request.signal).then(d=>{
     window.CRF_LAST=d;
+    document.getElementById('crf-fleet-loading').style.display='none';
     const jit=document.getElementById('crf-jit');
     const dynamic=d.github_allocation==='jit';
     jit.style.display=dynamic?'block':'none';
@@ -442,7 +478,7 @@ function crfRefresh(){
     const warn=document.getElementById('crf-warn');
     if(warn){ warn.textContent='⚠ '+(String((e&&e.message)||'').indexOf('session expired')>=0?'Session expired — reload the page to reconnect.':'Lost connection to the server — retrying…'); warn.style.display='block'; }
     console.error('ci-runner-farm status:',e);
-  }).finally(()=>{ window.__crfBusyStatus=false; });
+  }).finally(()=>{ clearTimeout(timeout); window.__crfBusyStatus=false; });
 }
 crfRefresh(); setInterval(crfRefresh,5000);
 function crfQueued(){

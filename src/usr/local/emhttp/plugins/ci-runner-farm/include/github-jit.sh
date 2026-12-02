@@ -71,10 +71,15 @@ jit_list_jobs() {
       jobs="$(gh_api_pages "/repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" jobs)" || return 1
       jq -cs --argjson labels "$labels" '
         ($labels | map(ascii_downcase)) as $have |
-        map(.jobs[])[] | select(.status == "queued") |
-        (.labels | map(ascii_downcase)) as $need |
-        select(($need | index("self-hosted")) != null and ($need - $have | length) == 0) |
-        {id, created_at}' <<< "$jobs" || return 1
+        map(.jobs[])[] |
+        if .status == "queued" then
+          ((.labels // []) | map(ascii_downcase)) as $need |
+          select(($need | index("self-hosted")) != null and ($need - $have | length) == 0) |
+          {id, status, created_at}
+        elif .status == "in_progress" and (.runner_name // "") != "" then
+          {id, status, runner_name, job: .name,
+            step: ([.steps[]? | select(.status == "in_progress") | .name][0] // null)}
+        else empty end' <<< "$jobs" || return 1
     done
   done
 }
@@ -252,7 +257,15 @@ jit_candidate() {
   JIT_QUEUED=0
   for repo in $(printf '%s\n' $GH_REPOS | sort -u); do
     jobs="$(jit_list_jobs "$repo" "$1")" || return 1
-    jobs="$(jq -cs 'unique_by(.id) | sort_by(.created_at)' <<< "$jobs")" || return 1
+    jobs="$(jq -cs 'unique_by(.id)' <<< "$jobs")" || return 1
+    if [ "${JIT_WORKERS:-[]}" != '[]' ]; then
+      JIT_WORKERS="$(jq -c --arg repo "$repo" --argjson jobs "$jobs" '
+        ($jobs | map(select(.status == "in_progress")) | INDEX(.runner_name)) as $running |
+        map(if .repository == $repo and .phase == "Running job" and $running[.name] then
+          . + ($running[.name] | {job, step})
+        else . end)' <<< "$JIT_WORKERS")" || return 1
+    fi
+    jobs="$(jq -c 'map(select(.status == "queued")) | sort_by(.created_at)' <<< "$jobs")" || return 1
     count="$(jq 'length' <<< "$jobs")" || return 1
     JIT_QUEUED=$((JIT_QUEUED+count))
     [ "$count" -gt "${JIT_IDLE[$repo]:-0}" ] || continue

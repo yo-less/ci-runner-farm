@@ -87,13 +87,13 @@ window.CRF_UUI = (async () => {
     return true;
   } catch (e) { console.warn('ci-runner-farm: @unraid/ui unavailable, using fallback styling', e); return false; }
 })();
-function crfPost(p){
+function crfPost(p,signal){
   // Unraid 7.3 publishes the request token from DefaultPageLayout as a global.
   // Resolve it when the action runs; the PHP fallback covers older layouts and
   // avoids depending on whichever include scope happened to render this tab.
   const liveCsrf=(typeof globalThis.csrf_token==='string'&&globalThis.csrf_token)?globalThis.csrf_token:CRF_CSRF_FALLBACK;
   p.csrf_token = liveCsrf;
-  return fetch(CRF_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  return fetch(CRF_URL,{method:'POST',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:Object.entries(p).map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&')})
     .then(r=>r.text().then(t=>{
       // fetch() only rejects on network failure, not on 4xx/5xx — so an expired

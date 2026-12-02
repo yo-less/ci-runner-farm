@@ -89,7 +89,7 @@ docker() { [ "$1" = ps ]; }
 touch "$JIT_STATE/drain"
 jit_tick
 jq -e '.active == 0 and .reason == "Stopped. Drain complete." and .workers == []' "$JIT_STATUS" >/dev/null
-jit_diagnostic "Stopped. Drain complete."
+jit_diagnostic "Stopped. Drain complete." 0 -1 '' state
 [ "$(wc -l < "$JIT_LOG")" -eq 1 ]
 grep -Eq '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[-+][0-9]{4}\] Stopped\. Drain complete\.' "$JIT_LOG"
 jit_status_json | jq -e '.state == "stopped" and .active == 0' >/dev/null
@@ -101,4 +101,9 @@ jit_status_json | jq -e '.state == "stopped" and .active == 0' >/dev/null
   jit_status_json | jq -e '.state == "started" and .active == 0 and .queued == -1' >/dev/null
 ) 6>"$JIT_LOCK"
 jit_status_json | jq -e '.state == "stopped"' >/dev/null
+jit_diagnostic "Runner start failed." 0 1 owner/alpha error
+jq -e '.severity == "error"' "$JIT_STATUS" >/dev/null
+jit_diagnostic "Started a single-job runner" 1 1 owner/alpha
+jq -e '.severity == "info"' "$JIT_STATUS" >/dev/null
+tail -n 1 "$JIT_LOG" | grep -F 'Recovered · Started a single-job runner'
 printf '%s\n' 'github-jit: naming, routing, fairness, admission, drain and reconciliation passed'

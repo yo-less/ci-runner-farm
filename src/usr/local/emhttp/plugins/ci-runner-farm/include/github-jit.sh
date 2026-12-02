@@ -16,15 +16,19 @@ jit_timestamp_lines() {
 
 jit_diagnostic() {
   local message="$1" active="${2:-0}" queued="${3:--1}" repo="${4:-}"
-  local tmp previous
+  local severity="${5:-info}" tmp previous
   tmp="$(mktemp "$RUNDIR/jit-status.XXXXXX")" || return 1
-  previous="$(jq -r '[.reason, .repository, (.active | tostring)] | join("|")' "$JIT_STATUS" 2>/dev/null)" || previous=''
-  jq -n --arg reason "$message" --arg repository "$repo" --argjson active "$active" \
+  previous="$(jq -r '[.severity // "info", .reason, .repository, (.active | tostring)] | join("|")' "$JIT_STATUS" 2>/dev/null)" || previous=''
+  jq -n --arg reason "$message" --arg repository "$repo" --arg severity "$severity" --argjson active "$active" \
     --argjson queued "$queued" --argjson updated "$(date +%s)" --argjson workers "${JIT_WORKERS:-[]}" \
-    '{reason:$reason, repository:$repository, active:$active, queued:$queued, updated:$updated, workers:$workers}' > "$tmp" &&
+    '{reason:$reason, severity:$severity, repository:$repository, active:$active, queued:$queued, updated:$updated, workers:$workers}' > "$tmp" &&
     mv -f -- "$tmp" "$JIT_STATUS" || { rm -f -- "$tmp"; return 1; }
-  if [ "$previous" != "$message|$repo|$active" ]; then
-    printf '%s%s (%s allocated)\n' "$message" "${repo:+ [$repo]}" "$active" | jit_timestamp_lines >>"$JIT_LOG"
+  if [ "$previous" != "$severity|$message|$repo|$active" ]; then
+    local prefix=''
+    if [ "$severity" = info ]; then
+      case "$previous" in error\|*|warning\|*) prefix='Recovered · ' ;; esac
+    fi
+    printf '%s%s%s (%s allocated)\n' "$prefix" "$message" "${repo:+ [$repo]}" "$active" | jit_timestamp_lines >>"$JIT_LOG"
   fi
 }
 
@@ -302,24 +306,24 @@ jit_tick() {
   local -A JIT_IDLE=()
   local JIT_ACTIVE JIT_QUEUED JIT_CANDIDATE
   containers="$(docker ps -a --filter "label=$JIT_LABEL=true" --format '{{.Names}}|{{.State}}')" ||
-    { jit_diagnostic "Docker inventory unavailable"; return 1; }
+    { jit_diagnostic "Docker inventory unavailable" 0 -1 '' error; return 1; }
   jit_reconcile "$containers" ||
-    { jit_diagnostic "Reconciliation paused. Check GitHub access, API limits and runner inventory."; return 1; }
+    { jit_diagnostic "Reconciliation paused. Check GitHub access, API limits and runner inventory." 0 -1 '' error; return 1; }
   active="$JIT_ACTIVE"
   if [ -e "$JIT_STATE/drain" ] || [ "$GITHUB_ALLOCATION" != jit ]; then
     if [ "$active" = 0 ]; then
-      jit_diagnostic "Stopped. Drain complete." "$active"
+      jit_diagnostic "Stopped. Drain complete." "$active" -1 '' state
     else
-      jit_diagnostic "Draining. Existing listeners can finish and no new runners are provisioned." "$active"
+      jit_diagnostic "Draining. Existing listeners can finish and no new runners are provisioned." "$active" -1 '' state
     fi
     return 0
   fi
-  jit_validate || { jit_diagnostic "JIT configuration is invalid" "$active"; return 1; }
+  jit_validate || { jit_diagnostic "JIT configuration is invalid" "$active" -1 '' error; return 1; }
   static="$(managed_names)" || return 1
-  [ -z "$static" ] || { jit_diagnostic "Static workers must be stopped before JIT can allocate" "$active"; return 1; }
+  [ -z "$static" ] || { jit_diagnostic "Static workers must be stopped before JIT can allocate" "$active" -1 '' warning; return 1; }
   labels="$(jit_label_set)" || return 1
   GH_API_BACKGROUND=1 jit_candidate "$labels" ||
-    { jit_diagnostic "Job polling paused. Check Actions read access and API limits." "$active"; return 1; }
+    { jit_diagnostic "Job polling paused. Check Actions read access and API limits." "$active" -1 '' error; return 1; }
   if [ "$active" -ge "$RUNNER_COUNT" ]; then
     jit_diagnostic "Concurrent runner limit reached" "$active" "$JIT_QUEUED"
   elif [ "$JIT_QUEUED" = 0 ]; then
@@ -327,16 +331,16 @@ jit_tick() {
   elif [ -z "$JIT_CANDIDATE" ]; then
     jit_diagnostic "Queued jobs already have runners starting or waiting" "$active" "$JIT_QUEUED"
   elif ! jit_admit "$((active+1))"; then
-    jit_diagnostic "Host resource policy paused new allocations" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
+    jit_diagnostic "Host resource policy paused new allocations" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE" warning
   elif ! printf '%s\n' "$(date +%s%3N)" > "$JIT_STATE/served.${JIT_CANDIDATE//\//+}"; then
-    jit_diagnostic "Could not persist repository scheduling order" "$active" "$JIT_QUEUED"
+    jit_diagnostic "Could not persist repository scheduling order" "$active" "$JIT_QUEUED" '' error
   elif ! GH_API_BACKGROUND=1 gh_api GET "/repos/$JIT_CANDIDATE" | jq -e '.private == true' >/dev/null; then
-    jit_diagnostic "JIT requires a verified private repository" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
+    jit_diagnostic "JIT requires a verified private repository" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE" error
     return 1
   elif jit_launch "$JIT_CANDIDATE" "$labels"; then
     jit_diagnostic "Started a single-job runner" "$((active+1))" "$JIT_QUEUED" "$JIT_CANDIDATE"
   else
-    jit_diagnostic "Runner start failed. Check JIT administration permissions and the runner image." "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
+    jit_diagnostic "Runner start failed. Check JIT administration permissions and the runner image." "$active" "$JIT_QUEUED" "$JIT_CANDIDATE" error
     return 1
   fi
 }
@@ -345,6 +349,7 @@ jit_daemon() {
   { exec 8>&- 7>&- 9>&-; } 2>/dev/null || true
   (
     flock -n 6 || exit 0
+    printf '%s\n' 'JIT scheduler started' | jit_timestamp_lines >>"$JIT_LOG"
     while true; do
       with_fleet_lock try jit_tick 2>&1 | jit_timestamp_lines >>"$JIT_LOG"
       load_cfg
@@ -372,7 +377,7 @@ jit_start() {
   (umask 077; mkdir -p "$JIT_STATE") || return 1
   rm -f -- "$JIT_STATE/drain" || return 1
   if ! jit_daemon_running && ! jit_pending; then
-    jit_diagnostic "Checking GitHub for queued jobs"
+    jit_diagnostic "Checking GitHub for queued jobs" 0 -1 '' state
   fi
   nohup "$0" github-jit-daemon >>"$JIT_LOG" 2>&1 &
   log "GitHub JIT scheduler requested"

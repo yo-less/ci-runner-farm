@@ -5534,7 +5534,8 @@ cmd_build_status() {
 # {ok,log} — live farm activity for the Fleet log idle state: daemon logs on
 # tmpfs, or boot.log before a daemon ran, minus Docker's noisy swap-limit warning.
 cmd_farm_log() {
-  local as="$RUNDIR/autoscale.log" lc="$RUNDIR/lifecycle.log" bt="$CFGDIR/boot.log" txt
+  local as="$RUNDIR/autoscale.log" lc="$RUNDIR/lifecycle.log" bt="$CFGDIR/boot.log" txt history=false
+  [ "$GITHUB_ALLOCATION" != jit ] || history=true
   if [ "$GITHUB_ALLOCATION" = jit ] && [ -f "$JIT_LOG" ]; then
     txt="$(tail -n 60 "$JIT_LOG" | redact_log_stream)"
   elif [ -f "$as" ] || [ -f "$lc" ]; then
@@ -5547,7 +5548,7 @@ cmd_farm_log() {
   else
     txt="$(tail -n 60 "$bt" 2>/dev/null | grep -v 'swap limit capabilities' | redact_log_stream)"
   fi
-  printf '{"ok":true,"log":%s}\n' "$(printf '%s' "$txt" | json_string)"
+  printf '{"ok":true,"history":%s,"log":%s}\n' "$history" "$(printf '%s' "$txt" | json_string)"
 }
 
 cmd_build_image() {

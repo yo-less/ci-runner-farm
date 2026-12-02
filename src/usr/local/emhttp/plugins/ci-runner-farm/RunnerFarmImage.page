@@ -117,7 +117,8 @@ DFBLOCK;
   .crfi-chips{display:flex;gap:8px;flex-wrap:wrap}
   .crfi-chip{font-size:12px;color:var(--alt-text-color);border:1px solid var(--crf-edge);border-radius:99px;background:var(--crf-surface);padding:4px 9px;overflow-wrap:anywhere}
   .crfi-chip b{color:var(--text-color);font-weight:normal}
-  .crfi-editor{border:1px solid var(--crf-edge);border-radius:var(--crf-radius);overflow:hidden;margin:0 0 14px}
+  .crfi-editor{border:1px solid var(--crf-edge);border-radius:var(--crf-radius);overflow:hidden;margin:0 0 14px;background:var(--crf-surface)}
+  .crfi-editor-head+.ace_editor{border-top:1px solid var(--crf-edge)}
   .crfi-editor-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:9px 14px;min-height:40px;box-sizing:border-box;background:var(--crf-raised)}
   .crfi-path{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--alt-text-color)}
   .crfi-path code{font-family:bitstream,monospace;font-size:12px;overflow-wrap:anywhere}

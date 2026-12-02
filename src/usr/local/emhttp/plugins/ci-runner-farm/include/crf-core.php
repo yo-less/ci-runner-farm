@@ -43,6 +43,8 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   .crf-console{border:1px solid var(--crf-edge);border-radius:var(--crf-radius);overflow:hidden;margin:0 0 14px}
   .crf-console-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;min-height:40px;box-sizing:border-box;background:var(--crf-raised);font-size:13px;font-weight:650;color:var(--text-color)}
   .crf-lg-dim{color:var(--alt-text-color)}
+  .crf-lg-time{font-variant-numeric:tabular-nums;color:var(--alt-text-color)}
+  .crf-lg-history{color:var(--alt-text-color)}
   .crf-lg-ok{color:var(--crf-ok)}
   .crf-lg-warn{color:var(--crf-busy)}
   .crf-lg-err{color:var(--crf-err)}
@@ -132,15 +134,25 @@ function crfCopyFrom(id, btn){
 function crfEsc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 /* Semantic log tinting: escape first, then dim structural prefixes and tint
    error/warn lines and known lifecycle phrases. Applies to both consoles. */
-function crfColorize(t){
+function crfColorize(t,history=false){
   return String(t||'').split('\n').map(line=>{
-    let l=crfEsc(line);
+    const stamp=/^\[?(\d{4}-\d{2}-\d{2}[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)\]?\s+/.exec(line);
+    const time=stamp?'<span class="crf-lg-time">'+crfEsc(stamp[1])+'</span>  ':'';
+    const message=stamp?line.slice(stamp[0].length):line;
+    let l=crfEsc(message);
+    if(history){
+      if(/^Recovered · /i.test(message)) return time+'<span class="crf-lg-ok">'+l+'</span>';
+      if(/\b(error|fatal|failed|failure|withheld|paused|unavailable|invalid)\b/i.test(message)){
+        return time+'<span class="crf-lg-history">'+l+'</span>';
+      }
+      return time+l;
+    }
     l=l.replace(/^(\[ci-runner-farm\]|\d{4}-\d{2}-\d{2}[T ][\d:.]+Z?|#\d+\s)/,'<span class="crf-lg-dim">$1</span>');
-    if(/error|fatal|failed|failure/i.test(line)) return '<span class="crf-lg-err">'+l+'</span>';
-    if(/warn/i.test(line)) return '<span class="crf-lg-warn">'+l+'</span>';
+    if(/error|fatal|failed|failure/i.test(message)) return time+'<span class="crf-lg-err">'+l+'</span>';
+    if(/warn/i.test(message)) return time+'<span class="crf-lg-warn">'+l+'</span>';
     l=l.replace(/\b(shrink by \d+|removing idle [\w-]+|deregistered [\w-]+|reaping [\w-]+|stopping|stopped)\b/gi,'<span class="crf-lg-warn">$1</span>');
     l=l.replace(/\b(grow to \d+|daemon up|started|registered|Listening for Jobs|successfully|DONE|CACHED|FINISHED|build complete)\b/gi,'<span class="crf-lg-ok">$1</span>');
-    return l;
+    return time+l;
   }).join('\n');
 }
 function crfToast(msg){

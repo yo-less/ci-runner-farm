@@ -287,7 +287,7 @@ switch ($action) {
 
   case 'start': case 'stop': case 'restart': case 'validate':
     [$out, $rc] = run(escapeshellarg($SCRIPT) . ' ' . escapeshellarg($action));
-    echo crf_json(['ok' => $rc === 0, 'action' => $action, 'log' => $out]);
+    echo crf_json(['ok' => $rc === 0, 'action' => $action, 'log' => $out, 'finished_at' => gmdate('Y-m-d\TH:i:s\Z')]);
     break;
 
   case 'scale':

@@ -36,7 +36,7 @@ jobs:
           for script in src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit*.sh; do
             bash -n "$script"
           done
-          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page; do
+          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page src/usr/local/emhttp/plugins/ci-runner-farm/include/{crf-core,exec}.php; do
             php -l "$page"
           done
 

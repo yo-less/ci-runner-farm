@@ -24,7 +24,7 @@ Cond="(preg_match('/DASHBOARD_WIDGET_ENABLE\s*=\s*[\x22\x27]false[\x22\x27]/', @
   .crfw-l{font-size:1.1rem;opacity:.78;margin-top:3px}
   .crfw-busy{color:#e0a53b}
   .crfw-idle{color:#63a659}
-  .crfw-head{display:flex;align-items:center;gap:8px;font-size:1.25rem}
+  .crfw-head{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:12px;background:var(--crfw-surface);box-shadow:inset 3px 0 var(--crfw-accent);font-size:1.25rem}
   .crfw-dot{width:9px;height:9px;border-radius:50%;background:#8a8a8a}
   .crfw-dot.on{background:#63a659}
   .crfw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:1.15rem}

@@ -10,6 +10,8 @@ Tag="server"
    order. Only Fleet-specific pollers, rendering, and styles live in this file. */
 ?>
 <?php include_once '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-core.php'; ?>
+<div class="crf-fleet-layout">
+<div class="crf-fleet-main">
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
 <div id="crf-fleet-loading" class="crf-banner crf-muted" role="status">Loading fleet status…</div>
@@ -56,18 +58,22 @@ Tag="server"
   <div class="crf-rec-head"><span>Job-weight recommendations</span><span class="crf-muted">live advisory</span></div>
   <div id="crf-rec-body" class="crf-muted">Collecting live job context...</div>
 </div>
+</div>
 
+<aside class="crf-fleet-activity" aria-label="Fleet activity">
 <div class="crf-console">
   <div class="crf-console-head">
     <span>Fleet log</span>
     <uui-button variant="outline" size="xs" onclick="crfCopyFrom('crf-log',this)">Copy</uui-button>
   </div>
-  <div id="crf-log" class="crf-console-body"><span class="crf-muted">Output from fleet actions and image builds appears here.</span></div>
+  <div id="crf-log" class="crf-console-body"><span class="crf-muted">Waiting for fleet activity…</span></div>
 </div>
 <details id="crf-jit-action-log" style="display:none">
-  <summary>Last fleet action</summary>
+  <summary>Last fleet action <time id="crf-jit-action-time" class="crf-muted"></time></summary>
   <div id="crf-jit-action-output" class="crf-console-body"></div>
 </details>
+</aside>
+</div>
 
 <style>
   /* Shared .crf-* tokens/rules (:root vars, .crf-muted, banners, balls, toast,
@@ -76,6 +82,13 @@ Tag="server"
      here — a duplicate later in document order would win the cascade and silently
      mask edits to the shared source. Only Fleet-specific selectors belong below. */
   .crf-right{text-align:right}
+  .crf-fleet-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+  .crf-fleet-main,.crf-fleet-activity{min-width:0}
+  .crf-fleet-activity .crf-console-body{min-height:180px;max-height:55vh}
+  @media(min-width:1200px){
+    .crf-fleet-layout:has(#crf-jit[data-layout="jit"]){grid-template-columns:minmax(0,1fr) minmax(290px,32%)}
+    .crf-fleet-layout:has(#crf-jit[data-layout="jit"]) .crf-fleet-activity{padding-top:6px}
+  }
   .crf-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:6px 0 8px}
   .crf-stat-inner{display:flex;flex-direction:column;gap:2px;padding:0}
   uui-card-wrapper.crf-stat:not(:defined){background:var(--shade-bg-color,var(--table-header-background-color));border:1px solid var(--border-color);border-radius:6px;display:block;padding:10px 14px}
@@ -84,6 +97,10 @@ Tag="server"
   .crf-stat-small{font-size:13px;color:var(--text-color);margin-top:1px;line-height:1.3}
   .crf-c-ok{color:var(--crf-ok)}.crf-c-busy{color:var(--crf-busy)}
   .crf-jit-status{padding:16px 18px;margin:6px 0 12px;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:linear-gradient(112deg,var(--crf-raised),var(--crf-surface) 72%);box-shadow:inset 3px 0 var(--crf-accent)}
+  .crf-jit-status[data-severity="error"]{box-shadow:inset 3px 0 var(--crf-err)}
+  .crf-jit-status[data-severity="warning"]{box-shadow:inset 3px 0 var(--crf-busy)}
+  .crf-jit-status[data-severity="error"] .crf-jit-detail{color:var(--crf-err)}
+  .crf-jit-status[data-severity="warning"] .crf-jit-detail{color:var(--crf-busy)}
   .crf-jit-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:12px;list-style:none;padding:0;margin:0 0 14px;width:100%;min-width:0;box-sizing:border-box}
   .crf-jit-slots li{display:grid;grid-template-rows:auto 1fr auto;gap:8px;padding:14px 15px;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-surface);min-width:0;min-height:100px;overflow-wrap:anywhere;box-sizing:border-box}
   .crf-jit-slots li[data-state="running"]{border-color:color-mix(in srgb,var(--crf-edge) 55%,var(--crf-ok));background:color-mix(in srgb,var(--crf-surface) 95%,var(--crf-ok))}
@@ -167,6 +184,10 @@ function crfLog(o){
     action.style.display='';
     action.open=true;
     document.getElementById('crf-jit-action-output').innerHTML=html;
+    const time=document.getElementById('crf-jit-action-time');
+    const stamp=Date.parse(o.finished_at);
+    time.dateTime=Number.isFinite(stamp)?o.finished_at:'';
+    time.textContent=Number.isFinite(stamp)?new Date(stamp).toLocaleString():'';
     return;
   }
   crfUserLog=true;
@@ -177,9 +198,11 @@ function crfLog(o){
 function crfFarmLog(){
   if((crfUserLog&&window.CRF_LAST?.github_allocation!=='jit')||!crfFleetActive()) return;
   crfPost({action:'farm-log'}).then(d=>{
-    if((crfUserLog&&window.CRF_LAST?.github_allocation!=='jit')||!d.log) return;
+    if((crfUserLog&&!d.history)||!d.log) return;
     const el=document.getElementById('crf-log');
-    el.innerHTML=crfColorize(d.log); el.scrollTop=el.scrollHeight;
+    const follow=el.scrollHeight-el.scrollTop-el.clientHeight<24;
+    const html=crfColorize(d.log,d.history);
+    if(el.innerHTML!==html){ el.innerHTML=html; if(follow) el.scrollTop=el.scrollHeight; }
   }).catch(()=>{});
 }
 crfFarmLog(); setInterval(crfFarmLog,10000);
@@ -331,6 +354,8 @@ function crfRenderJit(d){
   const slots=document.getElementById('crf-jit-workers');
   const started=state==='started';
   const starting=crfJitStarting&&!started;
+  const severity=!starting&&(started||state==='draining')?schedule?.severity:'';
+  banner.dataset.severity=severity==='error'||severity==='warning'?severity:'';
   const title=starting?'Starting…':({started:'Started',draining:'Draining',stopped:'Stopped'}[state]||'Status unavailable');
   const startButton=document.getElementById('crf-fleet-start');
   startButton.disabled=starting||started;
@@ -434,6 +459,7 @@ function crfRefresh(){
     document.getElementById('crf-fleet-loading').style.display='none';
     const jit=document.getElementById('crf-jit');
     const dynamic=d.github_allocation==='jit';
+    jit.dataset.layout=dynamic?'jit':'static';
     jit.style.display=dynamic?'block':'none';
     for (const id of ['crf-stats','crf-recommendations','crf-static-bays','crf-static-scale']) {
       document.getElementById(id).style.display=dynamic?'none':'';

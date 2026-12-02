@@ -858,7 +858,10 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
 </script>
 
 <style>
-  .crfs-grid{columns:2 400px;column-gap:14px;margin-top:8px}
+  .crfs-grid{columns:2 400px;column-gap:16px;margin-top:10px}
+  .crfs-section-nav{display:flex;flex-wrap:wrap;gap:6px 14px;padding:12px 14px;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-raised)}
+  .crfs-section-nav button{appearance:none;min-width:0;width:auto;height:auto;margin:0;padding:4px 0;background:none;color:var(--text-color);border:0;border-bottom:1px solid var(--crf-edge);text-transform:none;letter-spacing:normal;font:inherit;cursor:pointer}
+  .crfs-section-nav button:focus-visible{outline:2px solid var(--crf-accent);outline-offset:3px}
   .crfs-card{background:var(--crf-surface);border:1px solid var(--crf-edge);border-radius:var(--crf-radius);padding:14px 16px;break-inside:avoid;margin:0 0 14px;display:inline-block;width:100%;box-sizing:border-box}
   .crfs-card h3{margin:0 0 10px;padding:0 0 9px;font-size:16px;border:0;border-bottom:1px solid var(--crf-edge)}
   .crfs-card dl{margin:0!important;padding:6px 0!important;display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;background:none!important}
@@ -906,6 +909,9 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   const heads=kids.filter(n=>/^H[2-4]$/.test(n.tagName));
   if(heads.length<2) return;
   const grid=document.createElement('div'); grid.className='crfs-grid';
+  const sections=document.createElement('nav');
+  sections.className='crfs-section-nav';
+  sections.setAttribute('aria-label','Runner Farm settings sections');
   let card=null, actions=null;
   kids.forEach(n=>{
     if(n.tagName==='INPUT'&&n.type==='hidden') return;
@@ -913,6 +919,17 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
     if(n.querySelector&&n.querySelector('input[type=submit]')){ actions=n; return; }
     if(card) card.appendChild(n);
   });
+  for(const panel of grid.children){
+    const heading=panel.firstElementChild;
+    const jump=document.createElement('button');
+    jump.type='button';
+    jump.textContent=heading.textContent;
+    const category=heading.textContent.trim();
+    if(category==='GitHub'||category==='GitLab') jump.dataset.provider=category.toLowerCase();
+    jump.addEventListener('click',()=>panel.scrollIntoView({block:'start'}));
+    sections.appendChild(jump);
+  }
+  form.appendChild(sections);
   form.appendChild(grid);
   if(actions){
     const bar=document.createElement('div'); bar.className='crfs-actions';

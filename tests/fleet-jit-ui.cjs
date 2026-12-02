@@ -5,6 +5,8 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname,
   '../src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarmFleet.page'), 'utf8');
+const core = fs.readFileSync(path.join(__dirname,
+  '../src/usr/local/emhttp/plugins/ci-runner-farm/include/crf-core.php'), 'utf8');
 
 class Element {
   constructor() {
@@ -31,7 +33,7 @@ class TestDate extends Date {
   static now() { return now; }
 }
 const replies = [
-  {warning: 'Old warning', jit: {reason: 'Runner start failed', queued: 1}},
+  {warning: 'Old warning', jit: {reason: 'Runner start failed', severity: 'error', queued: 1}},
   {jit: {
     active: 1,
     queued: 0,
@@ -68,6 +70,8 @@ for (const [first, last] of [
   vm.runInContext(source.slice(source.indexOf(first), source.indexOf(last)), context);
 }
 vm.runInContext('let crfJitStarting = false;', context);
+vm.runInContext(core.slice(core.indexOf('function crfColorize('), core.indexOf('function crfToast(')), context);
+context.crfEsc = text => String(text).replace(/</g, '&lt;');
 
 async function main() {
   get('crf-fleet-toolbar').offsetParent = {};
@@ -80,6 +84,7 @@ async function main() {
   assert.equal(get('crf-static-bays').style.display, 'none');
   assert.match(get('crf-jit').children[1].textContent, /Runner start failed/);
   assert.equal(get('crf-warn').style.display, 'block');
+  assert.equal(get('crf-jit').dataset.severity, 'error');
 
   // In a browser the static bays have no offsetParent once JIT hides them.
   get('crf-bays-body').offsetParent = null;
@@ -87,6 +92,7 @@ async function main() {
   await new Promise(setImmediate);
   assert.equal(requests, 2);
   assert.equal(get('crf-warn').style.display, 'none');
+  assert.equal(get('crf-jit').dataset.severity, '');
   assert.match(get('crf-jit').children[1].textContent, /Waiting for a matching GitHub job/);
   const detail = get('crf-jit-workers').children[0].children[1];
   assert.deepEqual(detail.children.map(node => node.textContent),
@@ -106,6 +112,13 @@ async function main() {
   get('crf-fleet-toolbar').offsetParent = null;
   context.crfRefresh();
   assert.equal(requests, 2);
+  const log = context.crfColorize(
+    '[2026-04-01T10:00:00+0200] Runner start failed <test>\n' +
+    '[2026-04-01T10:00:15+0200] Recovered · Started a single-job runner', true);
+  assert.match(log, /crf-lg-time">2026-04-01T10:00:00\+0200/);
+  assert.match(log, /crf-lg-history">Runner start failed &lt;test>/);
+  assert.match(log, /crf-lg-ok">Recovered/);
+  assert.doesNotMatch(log, /crf-lg-err/);
   console.log('Fleet polls in JIT mode, clears stale errors, and shows job steps');
 }
 

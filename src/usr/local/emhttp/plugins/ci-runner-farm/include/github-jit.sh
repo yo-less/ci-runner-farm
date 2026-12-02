@@ -10,8 +10,8 @@ jit_diagnostic() {
   local tmp
   tmp="$(mktemp "$RUNDIR/jit-status.XXXXXX")" || return 1
   jq -n --arg reason "$message" --arg repository "$repo" --argjson active "$active" \
-    --argjson queued "$queued" --argjson updated "$(date +%s)" \
-    '{reason:$reason, repository:$repository, active:$active, queued:$queued, updated:$updated}' > "$tmp" &&
+    --argjson queued "$queued" --argjson updated "$(date +%s)" --argjson workers "${JIT_WORKERS:-[]}" \
+    '{reason:$reason, repository:$repository, active:$active, queued:$queued, updated:$updated, workers:$workers}' > "$tmp" &&
     mv -f -- "$tmp" "$JIT_STATUS" || { rm -f -- "$tmp"; return 1; }
 }
 
@@ -191,6 +191,12 @@ jit_reconcile() {
       if [ "$(jq -r '.busy // false' <<< "$registered")" = false ]; then
         JIT_IDLE["$repo"]=$((${JIT_IDLE[$repo]:-0}+1))
       fi
+      JIT_WORKERS="$(jq -c --arg name "$runner_name" --arg repository "$repo" --argjson runner "$registered" '
+        ($runner | if .busy == true then "Running job"
+          elif .status == "online" then "Waiting for a job"
+          else "Starting or reconnecting" end) as $phase
+        | . + [{name:$name, repository:$repository, phase:$phase}]
+      ' <<< "${JIT_WORKERS:-[]}")" || return 1
       continue
     fi
     # A lost registration response leaves an ambiguous name collision. Only a
@@ -245,7 +251,7 @@ jit_admit() {
 }
 
 jit_tick() {
-  local containers labels static active=0
+  local containers labels static active=0 JIT_WORKERS='[]'
   local -A JIT_IDLE=()
   local JIT_ACTIVE JIT_QUEUED JIT_CANDIDATE
   containers="$(docker ps -a --filter "label=$JIT_LABEL=true" --format '{{.Names}}|{{.State}}')" ||

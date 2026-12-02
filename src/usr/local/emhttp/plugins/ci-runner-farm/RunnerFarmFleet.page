@@ -13,6 +13,7 @@ Tag="server"
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
 <div id="crf-jit" class="crf-banner" style="display:none" role="status"></div>
+<ul id="crf-jit-workers" style="display:none" aria-label="JIT runners"></ul>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
 
 <div class="crf-stats" id="crf-stats">
@@ -30,11 +31,11 @@ Tag="server"
   <uui-button variant="secondary" size="xs" onclick="crfAction('stop')">Stop</uui-button>
   <uui-button variant="secondary" size="xs" onclick="crfAction('restart')">Restart</uui-button>
   <uui-button variant="outline" size="xs" onclick="crfAction('validate')">Validate (no token)</uui-button>
-  <span class="crf-scale">Scale to <input type="number" id="crf-n" min="0" max="20" value="4">
+  <span class="crf-scale" id="crf-static-scale">Scale to <input type="number" id="crf-n" min="0" max="20" value="4">
   <uui-button variant="secondary" size="xs" onclick="crfScale()">Scale</uui-button></span>
 </div>
 
-<div class="crf-bays">
+<div class="crf-bays" id="crf-static-bays">
   <div class="crf-bay crf-bay-head">
     <span></span><span>Runner</span><span>Phase</span><span>Job</span><span>CPU</span><span>Memory</span><span></span>
   </div>
@@ -253,14 +254,26 @@ function crfRefresh(){
   crfPost({action:'status-json'}).then(d=>{
     window.CRF_LAST=d;
     const jit=document.getElementById('crf-jit');
-    jit.style.display=d.github_allocation==='jit'?'block':'none';
+    const dynamic=d.github_allocation==='jit';
+    jit.style.display=dynamic?'block':'none';
+    for (const id of ['crf-stats','crf-recommendations','crf-static-bays','crf-static-scale']) {
+      document.getElementById(id).style.display=dynamic?'none':'';
+    }
     const schedule=d.jit;
     jit.textContent=schedule?.reason
       ? 'Dynamic JIT · '+schedule.active+' allocated'+(schedule.queued>=0?' · '+schedule.queued+' matching queued':'')
         +' · '+schedule.reason+(schedule.repository?' ('+schedule.repository+')':'')
         +' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString()
       : 'Dynamic JIT · Start the fleet to begin polling';
-    crfRenderRecommendations(d.recommendations);
+    const workers=document.getElementById('crf-jit-workers');
+    const report=dynamic&&Array.isArray(schedule?.workers)?schedule.workers:[];
+    workers.style.display=report.length?'':'none';
+    workers.replaceChildren(...report.map(worker=>{
+      const row=document.createElement('li');
+      row.textContent=worker.name+' · '+worker.repository+' · '+worker.phase;
+      return row;
+    }));
+    if(!dynamic) crfRenderRecommendations(d.recommendations);
     const provider=(d.provider==='gitlab'||d.provider==='github')?d.provider:((d.runners||[]).some(r=>r.provider==='gitlab')?'gitlab':'github');
     const warn=document.getElementById('crf-warn');
     if(warn){ if(d.warning){ warn.textContent='⚠ '+d.warning; warn.style.display='block'; } else { warn.textContent=''; warn.style.display='none'; } }
@@ -270,6 +283,7 @@ function crfRefresh(){
     // recycles them onto the new config as they go idle (busy jobs finish first).
     const mig=document.getElementById('crf-migrate');
     if(mig){ if(d.stale>0){ mig.textContent='⟳ '+d.stale+' runner'+(d.stale>1?'s':'')+' updating to the new configuration — recycling as they go idle, so running jobs finish first.'; mig.style.display='block'; } else { mig.textContent=''; mig.style.display='none'; } }
+    if(dynamic) return;
     const rs=d.runners||[];
     const up=rs.filter(r=>r.state==='running').length;
     const busy=rs.filter(r=>r.state==='running'&&r.phase==='busy').length;

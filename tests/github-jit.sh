@@ -42,6 +42,7 @@ docker() { [ "$*" = "rm -v $name" ] || return 1; touch "$temp/removed"; }
 jit_registrations() { printf '[{"name":"%s","status":"online","busy":true,"id":2}]\n' "$name"; }
 jit_reconcile "$name|running"
 [ "$JIT_ACTIVE" = 1 ]
+jq -e --arg name "$name" '.[0] | .name == $name and .phase == "Running job"' <<< "$JIT_WORKERS" >/dev/null
 [ ! -e "$temp/removed" ]
 jit_pending
 jit_reconcile "$name|exited"

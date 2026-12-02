@@ -32,6 +32,41 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
     margin:6px 0 15px;border-radius:var(--crf-radius);background:#101317;
   }
   .crf-brand img{display:block;width:100%;height:100%;object-fit:cover}
+  #displaybox.crf-shell{
+    --crf-surface:#14191e;--crf-raised:#1a2229;--crf-edge:#39444d;
+    --crf-accent:#64d5c6;--crf-ok:#78e1b5;--crf-err:#ff8484;--crf-busy:#f4c77c;
+    --text-color:#eff4f4;--alt-text-color:#a4b3ba;--border-color:#39444d;
+    --background-color:#101419;--shade-bg-color:#14191e;
+    display:grid;grid-template-columns:clamp(150px,15vw,230px) minmax(0,1fr);
+    align-items:start;background:#101419;color:var(--text-color);min-height:70vh;
+    font-family:system-ui,-apple-system,sans-serif;
+  }
+  #displaybox.crf-shell>.tabs{
+    display:block;position:static;grid-column:1;grid-row:1;
+    background:#101419;border:0;border-inline-end:1px solid var(--crf-edge);
+    padding:18px 12px;min-height:100%;box-sizing:border-box;
+  }
+  #displaybox.crf-shell>.tabs .tabs-container{display:flex;flex-direction:column;align-items:stretch;gap:6px;overflow:visible}
+  #displaybox.crf-shell>.tabs [role="tab"]{
+    display:flex;align-items:center;text-align:start;width:100%;min-height:40px;
+    padding:8px 10px;margin:0;border:1px solid transparent;border-radius:6px;
+    background:transparent;color:var(--alt-text-color);font:inherit;letter-spacing:normal;text-transform:none;
+  }
+  #displaybox.crf-shell>.tabs [role="tab"][aria-selected="true"]{
+    color:var(--text-color);border-color:#315851;background:#19332f;
+  }
+  #displaybox.crf-shell>[role="tabpanel"]{
+    grid-row:1;grid-column:2;min-width:0;width:auto;margin:0;
+    padding:clamp(14px,2.4vw,36px);background:#101419;color:var(--text-color);
+  }
+  #displaybox.crf-shell .crf-brand{margin:0 0 16px}
+  @media(max-width:720px){
+    #displaybox.crf-shell{grid-template-columns:minmax(0,1fr)}
+    #displaybox.crf-shell>.tabs{grid-row:1;border-inline-end:0;border-bottom:1px solid var(--crf-edge)}
+    #displaybox.crf-shell>.tabs .tabs-container{flex-direction:row;flex-wrap:wrap}
+    #displaybox.crf-shell>.tabs [role="tab"]{width:auto}
+    #displaybox.crf-shell>[role="tabpanel"]{grid-column:1;grid-row:2}
+  }
   .crf-banner{margin:6px 0 8px;padding:10px 12px;border-radius:6px;font-size:13px;line-height:1.4}
   .crf-banner-sec{border:1px solid var(--crf-busy);background:color-mix(in srgb,var(--crf-busy) 12%,var(--background-color));color:var(--text-color);font-weight:bold}
   .crf-banner-warn{border:1px solid var(--crf-err);background:color-mix(in srgb,var(--crf-err) 12%,var(--background-color));color:var(--text-color)}
@@ -50,6 +85,8 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   .crf-lg-dim{color:var(--alt-text-color)}
   .crf-lg-time{font-variant-numeric:tabular-nums;color:var(--alt-text-color)}
   .crf-lg-history{color:var(--alt-text-color)}
+  .crf-lg-entry{display:grid;grid-template-columns:8ch minmax(0,1fr);gap:10px;padding:5px 0}
+  .crf-log-timeline{white-space:normal}
   .crf-lg-ok{color:var(--crf-ok)}
   .crf-lg-warn{color:var(--crf-busy)}
   .crf-lg-err{color:var(--crf-err)}
@@ -59,6 +96,21 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   @media (prefers-reduced-motion:reduce){.crf-ball-busy,.crf-ball-starting{animation:none}}
 </style>
 <script>
+(() => {
+  const panel = document.getElementById('displaybox');
+  const nav = panel?.querySelector(':scope > .tabs');
+  if (!nav?.querySelector('[role="tab"]')) return;
+  panel.classList.add('crf-shell');
+  const brand = document.createElement('a');
+  brand.className = 'crf-brand';
+  brand.href = '/RunnerFarm';
+  brand.style.display = 'block';
+  const image = document.createElement('img');
+  image.src = '/plugins/ci-runner-farm/assets/arcon-fold.png';
+  image.alt = 'Arcon';
+  brand.append(image);
+  nav.prepend(brand);
+})();
 const CRF_CSRF_FALLBACK = <?=crf_json($crf_csrf, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
 const CRF_URL  = "/plugins/ci-runner-farm/include/exec.php";
 const CRF_UUI_BASE = "<?=$crf_uui_base?>";
@@ -146,11 +198,13 @@ function crfColorize(t,history=false){
     const message=stamp?line.slice(stamp[0].length):line;
     let l=crfEsc(message);
     if(history){
-      if(/^Recovered · /i.test(message)) return time+'<span class="crf-lg-ok">'+l+'</span>';
-      if(/\b(error|fatal|failed|failure|withheld|paused|unavailable|invalid)\b/i.test(message)){
-        return time+'<span class="crf-lg-history">'+l+'</span>';
-      }
-      return time+l;
+      if(!message.trim()) return '';
+      const tone=/^Recovered · /i.test(message)?'crf-lg-ok'
+        :/\b(error|fatal|failed|failure|withheld|paused|unavailable|invalid)\b/i.test(message)?'crf-lg-history':'';
+      const clock=stamp
+        ? '<time class="crf-lg-time" title="'+crfEsc(stamp[1])+'">'+crfEsc(stamp[1].slice(11,19))+'</time>'
+        : '<span aria-label="Timestamp unavailable" class="crf-lg-time">—</span>';
+      return '<span class="crf-lg-entry">'+clock+'<span class="'+tone+'">'+l+'</span></span>';
     }
     l=l.replace(/^(\[ci-runner-farm\]|\d{4}-\d{2}-\d{2}[T ][\d:.]+Z?|#\d+\s)/,'<span class="crf-lg-dim">$1</span>');
     if(/error|fatal|failed|failure/i.test(message)) return time+'<span class="crf-lg-err">'+l+'</span>';

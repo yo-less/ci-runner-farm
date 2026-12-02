@@ -50,7 +50,7 @@ const context = vm.createContext({
   document: {
     hidden: false, getElementById: get, createElement: () => new Element(),
     querySelectorAll: () => get('crf-jit-workers').children
-      .flatMap(row => row.children[0].children).filter(node => node.dataset.jobStarted)
+      .flatMap(row => row.children).filter(node => node.dataset.jobStarted)
   },
   Date: TestDate,
   AbortController,
@@ -94,20 +94,22 @@ async function main() {
   assert.equal(get('crf-warn').style.display, 'none');
   assert.equal(get('crf-jit').dataset.severity, '');
   assert.match(get('crf-jit').children[1].textContent, /Waiting for a matching GitHub job/);
-  const detail = get('crf-jit-workers').children[0].children[1];
-  assert.deepEqual(detail.children.map(node => node.textContent),
-    ['owner/compass', 'Build image', 'Build layers']);
-  const timer = get('crf-jit-workers').children[0].children[0].children[1];
+  assert.equal(get('crf-jit-execution').style.display, '');
+  const [runner, status, task, timer] = get('crf-jit-workers').children[0].children;
+  assert.equal(runner.textContent, 'compass-1');
+  assert.equal(runner.children[0].textContent, 'owner/compass');
+  assert.equal(status.children[0].textContent, 'Running job');
+  assert.equal(task.textContent, 'Build image');
+  assert.equal(task.children[0].textContent, 'Build layers');
   assert.equal(timer.textContent, '1m 2s');
-  const meter = get('crf-jit').children[2];
-  assert.equal(meter['aria-hidden'], 'true');
-  assert.equal(meter.children.length, 4);
-  assert.equal(meter.children.filter(segment => segment.className === 'crf-jit-used').length, 1);
+  const metrics = get('crf-jit').children[0].children[1];
+  assert.deepEqual(metrics.children.map(metric => metric.textContent), ['1 / 4 slots', '0 queued', 'Dynamic JIT']);
+  assert.equal(get('crf-jit-workers').children.length, 4);
   assert.equal(get('crf-jit-workers').children[0].dataset.state, 'running');
   now += 1000;
   context.crfUpdateJitTimers();
   assert.equal(timer.textContent, '1m 3s');
-  assert.equal(get('crf-jit-workers').children[1].children[0].children.length, 1);
+  assert.equal(get('crf-jit-workers').children[1].children[3].textContent, '—');
 
   get('crf-fleet-toolbar').offsetParent = null;
   context.crfRefresh();
@@ -115,7 +117,7 @@ async function main() {
   const log = context.crfColorize(
     '[2026-04-01T10:00:00+0200] Runner start failed <test>\n' +
     '[2026-04-01T10:00:15+0200] Recovered · Started a single-job runner', true);
-  assert.match(log, /crf-lg-time">2026-04-01T10:00:00\+0200/);
+  assert.match(log, /crf-lg-time" title="2026-04-01T10:00:00\+0200">10:00:00/);
   assert.match(log, /crf-lg-history">Runner start failed &lt;test>/);
   assert.match(log, /crf-lg-ok">Recovered/);
   assert.doesNotMatch(log, /crf-lg-err/);

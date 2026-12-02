@@ -29,6 +29,7 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-arcon\.[1-9][0-9]*$ ]]
           bash tests/github-jit.sh
           node tests/fleet-jit-ui.cjs
+          node tests/arcon-header.cjs
           bash tests/config-parity.sh
           bash tests/runner-registration.sh
           bash tests/github-rate-budget.sh
@@ -36,7 +37,7 @@ jobs:
           for script in src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit*.sh; do
             bash -n "$script"
           done
-          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page src/usr/local/emhttp/plugins/ci-runner-farm/include/{crf-brand,crf-core,exec}.php; do
+          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page src/usr/local/emhttp/plugins/ci-runner-farm/include/{crf-core,exec}.php; do
             php -l "$page"
           done
 
@@ -54,7 +55,8 @@ jobs:
           tar -tzf ci-runner-farm.tgz > package-files.txt
           grep -Fx './include/github-jit.sh' package-files.txt
           grep -Fx './include/github-jit-entrypoint.sh' package-files.txt
-          grep -Fx './include/crf-brand.php' package-files.txt
+          grep -Fx './RunnerFarmHeader.page' package-files.txt
+          grep -Fx './assets/arcon-header.js' package-files.txt
           grep -Fx './assets/arcon-fold.png' package-files.txt
           mkdir release-assets
           mv ci-runner-farm.plg release-assets/

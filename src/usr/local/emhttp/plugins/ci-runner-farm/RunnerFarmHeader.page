@@ -1,0 +1,8 @@
+Menu="Buttons:0"
+Title="Arcon header branding"
+Link="crf-header-hook"
+---
+<style>
+  .crf-header-hook{display:none!important}
+</style>
+<script src="/plugins/ci-runner-farm/assets/arcon-header.js" defer></script>

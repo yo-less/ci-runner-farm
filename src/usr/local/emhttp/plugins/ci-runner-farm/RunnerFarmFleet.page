@@ -12,7 +12,7 @@ Tag="server"
 <?php include_once '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-core.php'; ?>
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
-<div id="crf-jit" class="crf-banner" style="display:none" role="status"></div>
+<div id="crf-jit" class="crf-banner crf-jit-status" style="display:none" role="status"></div>
 <ul id="crf-jit-workers" class="crf-jit-slots" style="display:none" aria-label="JIT runner slots"></ul>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
 
@@ -80,6 +80,10 @@ Tag="server"
   .crf-c-ok{color:var(--crf-ok)}.crf-c-busy{color:var(--crf-busy)}
   .crf-jit-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;list-style:none;padding:0;margin:6px 0 8px}
   .crf-jit-slots li{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;overflow-wrap:anywhere}
+  .crf-jit-status>*{margin-inline-end:8px}
+  .crf-jit-tag{display:inline-block;justify-self:start;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-size:12px;font-weight:600;background:color-mix(in srgb,currentColor 10%,transparent)}
+  .crf-jit-tag-ok{color:var(--crf-ok)}
+  .crf-jit-tag-busy{color:var(--crf-busy)}
   .crf-cache-clear{font-size:11px;color:var(--link-text-color);text-decoration:none;margin-top:3px;cursor:pointer;width:fit-content}
   .crf-cache-clear:hover{text-decoration:underline}
   .crf-cache-clear:focus-visible{outline:2px solid var(--link-text-color,#29b6f6);outline-offset:1px;border-radius:3px}
@@ -155,17 +159,14 @@ const CRF_TOAST_MSG={start:'Fleet started',stop:'Fleet stopped',restart:'Fleet r
 let crfJitStarting=false;
 function crfDoAction(a){
   const jitStart=a==='start'&&window.CRF_LAST?.github_allocation==='jit';
-  const button=document.getElementById('crf-fleet-start');
   if(jitStart){
-    if(crfJitStarting) return;
+    if(crfJitStarting||window.CRF_LAST.jit?.state==='started') return;
     crfJitStarting=true;
-    button.disabled=true;
-    button.textContent='Starting…';
-    document.getElementById('crf-jit').textContent='Dynamic JIT · Starting…';
+    crfRenderJit(window.CRF_LAST);
   }
   crfPost({action:a}).then(o=>{
     crfLog(o);
-    if(o.ok!==false) crfToast(jitStart?'JIT start requested':(CRF_TOAST_MSG[a]||a));
+    if(o.ok!==false){ if(!jitStart) crfToast(CRF_TOAST_MSG[a]||a); }
     else crfToast((CRF_TOAST_MSG[a]||a)+' failed'+(o.error?': '+o.error:''));
   }).catch(e=>{
     crfToast((CRF_TOAST_MSG[a]||a)+' failed');
@@ -173,8 +174,7 @@ function crfDoAction(a){
   }).finally(()=>{
     if(jitStart){
       crfJitStarting=false;
-      button.disabled=false;
-      button.textContent='Start';
+      crfRenderJit(window.CRF_LAST);
     }
     crfRefresh();
   });
@@ -274,6 +274,12 @@ function crfRenderRecommendations(x){
   }
   if(el.innerHTML!==html) el.innerHTML=html;
 }
+function crfJitTag(text,tone){
+  const tag=document.createElement('span');
+  tag.className='crf-jit-tag'+(tone?' crf-jit-tag-'+tone:'');
+  tag.textContent=text;
+  return tag;
+}
 function crfRenderJit(d){
   const schedule=d.jit;
   const state=schedule?.state;
@@ -282,14 +288,23 @@ function crfRenderJit(d){
   const active=Math.max(report.length,Number(schedule?.active)||0);
   const banner=document.getElementById('crf-jit');
   const slots=document.getElementById('crf-jit-workers');
-  const title=crfJitStarting?'Starting…':({started:'Started',draining:'Draining',stopped:'Stopped'}[state]||'Status unavailable');
+  const started=state==='started';
+  const starting=crfJitStarting&&!started;
+  const title=starting?'Starting…':({started:'Started',draining:'Draining',stopped:'Stopped'}[state]||'Status unavailable');
+  const startButton=document.getElementById('crf-fleet-start');
+  startButton.disabled=starting||started;
+  startButton.textContent=started?'Started':starting?'Starting…':'Start';
   const detail=state==='started'||state==='draining'
     ? schedule.reason
     : state==='stopped'?'Use Start to resume polling for GitHub jobs.':'';
   const queued=state==='started'&&schedule.queued>=0?' · '+schedule.queued+' matching queued':'';
-  banner.textContent='Dynamic JIT · '+title+' · '+active+' / '+limit+' allocated'+queued
-    +(!crfJitStarting&&detail?' · '+detail+(schedule.repository?' ('+schedule.repository+')':''):'')
-    +(!crfJitStarting&&schedule?.updated?' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString():'');
+  const heading=document.createElement('strong');
+  heading.textContent='Dynamic JIT';
+  const summary=document.createElement('span');
+  summary.textContent=active+' / '+limit+' allocated'+queued
+    +(!starting&&detail?' · '+detail+(schedule.repository?' ('+schedule.repository+')':''):'')
+    +(!starting&&schedule?.updated?' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString():'');
+  banner.replaceChildren(heading,crfJitTag(title,started?'ok':starting||state==='draining'?'busy':''),summary);
   const count=Math.max(limit,active);
   const rows=Array.from({length:count},(_,index)=>{
     const worker=report[index];
@@ -298,11 +313,15 @@ function crfRenderJit(d){
       :state==='draining'||state==='stopped'?'Paused':'Waiting for status');
     const row=document.createElement('li');
     const name=document.createElement('strong');
-    const label=document.createElement('span');
     name.textContent=worker?.name||'Slot '+(index+1);
-    label.textContent=worker?worker.repository+' · '+phase:phase;
-    label.className='crf-muted';
-    row.append(name,label);
+    row.append(name);
+    if(worker){
+      const repo=document.createElement('span');
+      repo.textContent=worker.repository;
+      repo.className='crf-muted';
+      row.append(repo);
+    }
+    row.append(crfJitTag(phase,phase==='Running job'?'ok':worker||index<active?'busy':''));
     return row;
   });
   slots.replaceChildren(...rows);
@@ -322,7 +341,12 @@ function crfRefresh(){
       document.getElementById(id).style.display=dynamic?'none':'';
     }
     if(dynamic) crfRenderJit(d);
-    else document.getElementById('crf-jit-workers').style.display='none';
+    else {
+      document.getElementById('crf-jit-workers').style.display='none';
+      const startButton=document.getElementById('crf-fleet-start');
+      startButton.disabled=false;
+      startButton.textContent='Start';
+    }
     if(!dynamic) crfRenderRecommendations(d.recommendations);
     const provider=(d.provider==='gitlab'||d.provider==='github')?d.provider:((d.runners||[]).some(r=>r.provider==='gitlab')?'gitlab':'github');
     const warn=document.getElementById('crf-warn');

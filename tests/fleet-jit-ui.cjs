@@ -99,8 +99,13 @@ async function main() {
   assert.match(get('crf-jit').children[1].textContent, /Waiting for a matching GitHub job/);
   assert.equal(get('crf-jit-execution').style.display, '');
   const [runner, status, task, timer] = get('crf-jit-workers').children[0].children;
-  assert.equal(runner.textContent, 'compass-1');
-  assert.equal(runner.children[0].textContent, 'owner/compass');
+  assert.equal(runner.textContent, 'Compass');
+  assert.equal(runner.title, 'compass-1');
+  assert.equal(runner.children[0].textContent, '1');
+  assert.match(runner.children[0].className, /crf-jit-runner-number/);
+  assert.equal(runner.children[0]['aria-label'], 'Runner 1');
+  assert.equal(runner.children[1].textContent, 'owner/compass');
+  assert.equal(get('crf-jit-workers').children[1].children[0].textContent, 'Slot 2');
   assert.equal(status.children[0].textContent, 'Running job');
   assert.equal(task.textContent, 'Build image');
   assert.equal(task.children[0].textContent, 'Build layers');
@@ -114,6 +119,22 @@ async function main() {
   assert.equal(timer.textContent, '1m 3s');
   assert.equal(get('crf-jit-workers').children[1].children[3].textContent, '—');
 
+  // Names remain distinct for simultaneous workers and legacy identities
+  // are preserved in tooltips without inventing a number.
+  context.crfRenderJit({configured: 4, jit: {state: 'started', active: 3, queued: 0, workers: [
+    {repository: 'owner/notenmanager', name: 'notenmanager-1'},
+    {repository: 'owner/notenmanager', name: 'notenmanager-2'},
+    {repository: 'owner/compass', name: 'ci-runner-jit-123456'}
+  ]}});
+  const names = get('crf-jit-workers').children.map(row => row.children[0]);
+  assert.equal(names[0].textContent, 'Notenmanager');
+  assert.equal(names[0].children[0].textContent, '1');
+  assert.equal(names[1].textContent, 'Notenmanager');
+  assert.equal(names[1].children[0].textContent, '2');
+  assert.equal(names[2].textContent, 'Compass');
+  assert.equal(names[2].title, 'ci-runner-jit-123456');
+  assert.equal(names[2].children[0].textContent, 'owner/compass');
+  assert.equal(names[3].textContent, 'Slot 4');
   get('crf-fleet-toolbar').offsetParent = null;
   context.crfRefresh();
   assert.equal(requests, 2);

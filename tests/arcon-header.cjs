@@ -43,7 +43,7 @@ boot.root.querySelector = selector => {
 };
 vm.runInNewContext(source, {
   document: {
-    getElementById: () => boot.root,
+    getElementById: id => id === 'header' ? boot.root : null,
     head: {querySelectorAll: selector => {assert.equal(selector,'link[rel~="icon"]'); return [favicon];}},
     currentScript: {dataset: {version: 'test-version'}},
     addEventListener(_type, callback) { brandingChanged = callback; }
@@ -87,3 +87,46 @@ brandingChanged({detail: {destination: '/RunnerFarm'}});
 assert.equal(mounted.link.href, '/RunnerFarm');
 assert.equal(mounted.image().src, '/plugins/ci-runner-farm/assets/arcon-fold-light.svg?v=test-version');
 console.log('Arcon header swaps sharp vector logos on light, dark and changed backgrounds');
+
+ // Compact logo: mock actual desktop WebGUI geometry, without a browser.
+ {
+   let bottom=90, rightStart=1000, position='sticky', navWidth=1200;
+   let compact, scroll, resize;
+   const rect=(left,right,top=0,height=40)=>({left,right,top,height,width:right-left});
+   const left={background:'rgb(20, 23, 30)',scrollWidth:1000,clientWidth:1000,
+     getBoundingClientRect:()=>rect(0,rightStart,Math.max(0,bottom)),
+     querySelectorAll:()=>[{getBoundingClientRect:()=>rect(500,600)}]};
+   const right={getBoundingClientRect:()=>rect(rightStart,navWidth,Math.max(0,bottom))};
+   const menu={getBoundingClientRect:()=>rect(0,navWidth,Math.max(0,bottom)),
+     querySelector:s=>s.includes('not(')?left:right,
+     appendChild:node=>{compact=node;node.isConnected=true;}};
+   const h={querySelector:()=>null,getBoundingClientRect:()=>({bottom})};
+   const ctx={document:{getElementById:id=>id==='header'?h:id==='menu'?menu:null,
+       currentScript:{dataset:{version:'test'}},addEventListener(){},
+       createElement:()=>({dataset:{},style:{},setAttribute(n,v){this[n]=v;},
+         appendChild(node){this.image=node;},querySelector(){return this.image;},addEventListener(){}})},
+     window:{addEventListener(type,fn){if(type==='scroll')scroll=fn;else resize=fn;}},
+     getComputedStyle:node=>node===menu?{position}:{backgroundColor:node.background||'rgb(20, 23, 30)'},
+     matchMedia:()=>({matches:true,addEventListener(){}}),
+     Image:class{dataset={};getAttribute(n){return this[n];}},
+     MutationObserver:class{observe(){}},
+     requestAnimationFrame:fn=>{ctx.raf=fn;return 1;}};
+   vm.runInNewContext(source,ctx);
+   assert.equal(compact.dataset.visible,'false');
+   assert.equal(compact.tabIndex,-1);
+   const tick=fn=>{fn();ctx.raf();};
+   bottom=0;tick(scroll);
+   assert.equal(compact.dataset.visible,'true');
+   assert.equal(compact.style.left,'800px');
+   assert.equal(compact.style.top,'20px');
+   assert.equal(compact.style.width,'120px');
+   assert.equal(compact.image.src,'/plugins/ci-runner-farm/assets/arcon-fold-dark.svg?v=test');
+   rightStart=700;tick(resize);
+   assert.equal(compact.dataset.visible,'false');
+   rightStart=1000;position='static';tick(resize);
+   assert.equal(compact.dataset.visible,'false');
+   position='sticky';bottom=0;tick(scroll);
+   assert.equal(compact.dataset.visible,'true');
+   bottom=50;tick(scroll);
+   assert.equal(compact.dataset.visible,'false');
+ }

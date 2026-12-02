@@ -34,6 +34,7 @@
   const systemTheme = matchMedia('(prefers-color-scheme: dark)');
   const pending = new WeakSet();
   const installed = new Set();
+  const artworkTargets = new WeakMap();
   const artwork = link => {
     if (customLogo) return customLogo;
     for (let node = link; node; node = node.parentElement || node.getRootNode()?.host) {
@@ -51,7 +52,7 @@
       const image = link.querySelector('[data-arcon-header-logo]');
       if (!image) continue;
       link.href = destination;
-      const desired = artwork(link);
+      const desired = artwork(artworkTargets.get(link) || link);
       if (image.getAttribute('src') !== desired) image.src = desired;
     }
   };
@@ -97,6 +98,72 @@
     if (image.complete && image.naturalWidth) install();
   };
 
+  // The left navigation tile stretches across the unused width. Position the
+  // compact wordmark in the gap after its last item, without changing the grid.
+  const setupCompactLogo = () => {
+    const menu = document.getElementById('menu');
+    const left = menu?.querySelector(':scope > .nav-tile:not(.right)');
+    const right = menu?.querySelector(':scope > .nav-tile.right');
+    if (!left || !right) return;
+    const link = document.createElement('a');
+    link.className = 'arcon-compact-logo';
+    link.href = destination;
+    link.title = 'Arcon';
+    link.setAttribute('aria-label', 'Arcon');
+    link.setAttribute('aria-hidden', 'true');
+    link.tabIndex = -1;
+    const image = new Image();
+    image.alt = '';
+    image.dataset.arconHeaderLogo = '';
+    image.src = artwork(left);
+    link.appendChild(image);
+    link.addEventListener('click', () => globalThis.initab?.(destination));
+    menu.appendChild(link);
+    artworkTargets.set(link, left);
+    installed.add(link);
+
+    const update = () => {
+      const nav = menu.getBoundingClientRect();
+      const leftRect = left.getBoundingClientRect();
+      const rightRect = right.getBoundingClientRect();
+      const items = Array.from(left.querySelectorAll('.nav-item'));
+      const end = Math.max(leftRect.left, ...items.map(item => item.getBoundingClientRect().right));
+      const gap = rightRect.left - end;
+      const desktop = ['sticky','fixed'].includes(getComputedStyle(menu).position)
+        && Math.abs(leftRect.top-rightRect.top) <= 2 && nav.width > nav.height * 3;
+      const height = Math.min(24, Math.max(16, nav.height - 12));
+      const width = Math.min(120, height * 5);
+      const visible = desktop && items.length > 0 && nav.height > 0 &&
+        header.getBoundingClientRect().bottom <= 1 && nav.top <= 1 &&
+        left.scrollWidth <= left.clientWidth + 1 && gap >= width + 24;
+      link.dataset.visible = String(visible);
+      link.setAttribute('aria-hidden', String(!visible));
+      link.tabIndex = visible ? 0 : -1;
+      if (!visible) return;
+      link.style.left = ((end + rightRect.left) / 2 - nav.left) + 'px';
+      link.style.top = (leftRect.top + leftRect.height / 2 - nav.top) + 'px';
+      link.style.width = width + 'px';
+      link.style.height = height + 'px';
+      const desired = artwork(left);
+      if (image.getAttribute('src') !== desired) image.src = desired;
+    };
+    let frame = null;
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => { frame = null; update(); });
+    };
+    window.addEventListener('scroll', schedule, {passive:true, capture:true});
+    window.addEventListener('resize', schedule, {passive:true});
+    if (typeof ResizeObserver !== 'undefined') {
+      const resize = new ResizeObserver(schedule);
+      for (const node of [header, menu, left, right]) resize.observe(node);
+    }
+    const changes = new MutationObserver(schedule);
+    changes.observe(left, {childList:true, subtree:true, attributes:true});
+    changes.observe(right, {childList:true, subtree:true, attributes:true});
+    update();
+  };
+
   const component = header.querySelector('unraid-header');
   let shadow;
   const refresh = () => {
@@ -120,5 +187,6 @@
     refresh();
   });
   refresh();
+  setupCompactLogo();
   if (component) customElements.whenDefined('unraid-header').then(refresh);
 })();

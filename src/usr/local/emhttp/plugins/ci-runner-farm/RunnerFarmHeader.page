@@ -5,4 +5,16 @@ Link="crf-header-hook"
 <style>
   .crf-header-hook{display:none!important}
 </style>
-<script src="/plugins/ci-runner-farm/assets/arcon-header.js" defer></script>
+<?php
+require_once '/usr/local/emhttp/plugins/ci-runner-farm/include/arcon-branding.php';
+$crfHeaderBranding = crf_branding_state();
+$crfHeaderAssets = '/usr/local/emhttp/plugins/ci-runner-farm/assets/';
+$crfHeaderVersion = substr(hash('sha256', implode('', array_map(
+    static fn($asset) => hash_file('sha256', $crfHeaderAssets . $asset),
+    ['arcon-header.js', 'arcon-fold-light.svg', 'arcon-fold-dark.svg']
+))), 0, 16);
+?>
+<script src="/plugins/ci-runner-farm/assets/arcon-header.js?v=<?= $crfHeaderVersion ?>"
+  data-version="<?= $crfHeaderVersion ?>"
+  data-destination="<?= htmlspecialchars($crfHeaderBranding['destination'], ENT_QUOTES) ?>"
+  data-custom-logo="<?= htmlspecialchars($crfHeaderBranding['customLogo'] ?? '', ENT_QUOTES) ?>" defer></script>

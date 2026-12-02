@@ -37,7 +37,7 @@ jobs:
           for script in src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit*.sh; do
             bash -n "$script"
           done
-          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page src/usr/local/emhttp/plugins/ci-runner-farm/include/{crf-core,exec}.php; do
+          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page src/usr/local/emhttp/plugins/ci-runner-farm/include/{crf-core,exec,arcon-branding,arcon-logo}.php; do
             php -l "$page"
           done
 
@@ -56,6 +56,8 @@ jobs:
           grep -Fx './include/github-jit.sh' package-files.txt
           grep -Fx './include/github-jit-entrypoint.sh' package-files.txt
           grep -Fx './RunnerFarmHeader.page' package-files.txt
+          grep -Fx './include/arcon-branding.php' package-files.txt
+          grep -Fx './include/arcon-logo.php' package-files.txt
           grep -Fx './assets/arcon-header.js' package-files.txt
           grep -Fx './assets/arcon-fold-light.svg' package-files.txt
           grep -Fx './assets/arcon-fold-dark.svg' package-files.txt

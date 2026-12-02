@@ -3,24 +3,30 @@
   if (!header) return;
 
   const logos = '/plugins/ci-runner-farm/assets/arcon-fold-';
+  const config = document.currentScript?.dataset;
+  const logoSuffix = config?.version ? '.svg?v=' + encodeURIComponent(config.version) : '.svg';
+  let destination = config?.destination || '/Compose';
+  let customLogo = config?.customLogo || '';
   const systemTheme = matchMedia('(prefers-color-scheme: dark)');
   const pending = new WeakSet();
   const installed = new Set();
   const artwork = link => {
+    if (customLogo) return customLogo;
     for (let node = link; node; node = node.parentElement || node.getRootNode()?.host) {
       const color = getComputedStyle(node).backgroundColor;
       const rgba = color.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
       if (!rgba || (rgba[4] !== undefined && Number(rgba[4]) < .8)) continue;
       const luminance = .2126 * Number(rgba[1]) + .7152 * Number(rgba[2]) + .0722 * Number(rgba[3]);
-      return logos + (luminance >= 140 ? 'light' : 'dark') + '.svg';
+      return logos + (luminance >= 140 ? 'light' : 'dark') + logoSuffix;
     }
-    return logos + (systemTheme.matches ? 'dark' : 'light') + '.svg';
+    return logos + (systemTheme.matches ? 'dark' : 'light') + logoSuffix;
   };
   const recolor = () => {
     for (const link of installed) {
       if (!link.isConnected) { installed.delete(link); continue; }
       const image = link.querySelector('[data-arcon-header-logo]');
       if (!image) continue;
+      link.href = destination;
       const desired = artwork(link);
       if (image.getAttribute('src') !== desired) image.src = desired;
     }
@@ -39,17 +45,25 @@
     const install = () => {
       if (!original.isConnected || link.querySelector('[data-arcon-header-logo]')) return;
       original.replaceWith(image);
-      link.href = '/RunnerFarm';
+      link.href = destination;
       link.removeAttribute('target');
       link.removeAttribute('rel');
-      link.title = 'Arcon Runner Farm';
-      link.setAttribute('aria-label', 'Arcon Runner Farm');
-      link.addEventListener('click', () => globalThis.initab?.('/RunnerFarm'));
+      link.title = 'Arcon';
+      link.setAttribute('aria-label', 'Arcon');
+      link.addEventListener('click', () => globalThis.initab?.(destination));
       installed.add(link);
       recolor();
     };
     image.addEventListener('load', install, {once:true});
-    image.addEventListener('error', () => pending.delete(original), {once:true});
+    image.addEventListener('error', () => {
+      if (customLogo && image.getAttribute('src') === customLogo) {
+        customLogo = '';
+        image.src = artwork(link);
+        recolor();
+      } else {
+        pending.delete(original);
+      }
+    });
     image.src = artwork(link);
     if (image.complete && image.naturalWidth) install();
   };
@@ -70,6 +84,12 @@
     if (node) themeObserver.observe(node, {attributes:true, attributeFilter:['class','style']});
   }
   systemTheme.addEventListener('change', recolor);
+  document.addEventListener('arcon-branding-change', event => {
+    destination = event.detail.destination;
+    customLogo = event.detail.customLogo || '';
+    recolor();
+    refresh();
+  });
   refresh();
   if (component) customElements.whenDefined('unraid-header').then(refresh);
 })();

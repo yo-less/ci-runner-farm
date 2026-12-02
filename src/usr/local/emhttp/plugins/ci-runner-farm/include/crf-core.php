@@ -71,6 +71,10 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   .crf-toast{position:fixed;right:18px;bottom:48px;z-index:9999;background:var(--inverse-background-color,#222);color:var(--inverse-text-color,#fff);border:1px solid var(--border-color);border-radius:6px;padding:9px 16px;font-size:13px;opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s;pointer-events:none}
   .crf-toast-show{opacity:1;transform:none}
   .crf-ball{width:12px;height:12px;border-radius:50%;background:var(--disabled-text-color,#888);display:inline-block}
+  #displaybox.crf-shell button.crf-control{appearance:none;min-width:0;margin:0;padding:5px 11px;border:1px solid var(--crf-edge);border-radius:7px;background:var(--crf-raised);color:var(--text-color);font:inherit;font-size:12px;line-height:1.35;letter-spacing:normal;text-transform:none;cursor:pointer;box-shadow:none}
+  #displaybox.crf-shell button.crf-control-primary,#displaybox.crf-shell button.crf-control:hover:not(:disabled){color:var(--crf-ok);border-color:currentColor;background:color-mix(in srgb,var(--crf-ok) 12%,var(--crf-surface))}
+  #displaybox.crf-shell button.crf-control:disabled{opacity:.7;cursor:default}
+  #displaybox.crf-shell button.crf-control:focus-visible{outline:2px solid var(--crf-ok);outline-offset:2px}
   .crf-ball-idle{background:var(--crf-ok)}
   .crf-ball-busy{background:var(--crf-busy);animation:crf-pulse 1.6s ease-in-out infinite}
   .crf-ball-error{background:var(--crf-err)}
@@ -145,9 +149,12 @@ function crfPost(p,signal){
   // Resolve it when the action runs; the PHP fallback covers older layouts and
   // avoids depending on whichever include scope happened to render this tab.
   const liveCsrf=(typeof globalThis.csrf_token==='string'&&globalThis.csrf_token)?globalThis.csrf_token:CRF_CSRF_FALLBACK;
-  p.csrf_token = liveCsrf;
-  return fetch(CRF_URL,{method:'POST',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:Object.entries(p).map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&')})
+  const multipart=p instanceof FormData;
+  const action=multipart?p.get('action'):p.action;
+  if(multipart) p.set('csrf_token',liveCsrf);
+  else p.csrf_token=liveCsrf;
+  const body=multipart?p:new URLSearchParams(p);
+  return fetch(CRF_URL,{method:'POST',signal,body})
     .then(r=>r.text().then(t=>{
       // fetch() only rejects on network failure, not on 4xx/5xx — so an expired
       // CSRF token (403 after a reboot/array restart) or a backend 500 arrives
@@ -155,7 +162,7 @@ function crfPost(p,signal){
       // real data, making the fleet look empty and buttons silently no-op. Reject
       // instead, so callers' .catch paints "connection lost / reload".
       if(!r.ok) throw new Error('http '+r.status+(r.status===403?' — session expired, reload the page':'')+': '+t.slice(0,100));
-      try{ return JSON.parse(t); }catch(e){ throw new Error('bad response for '+p.action+': '+t.slice(0,120)); }
+      try{ return JSON.parse(t); }catch(e){ throw new Error('bad response for '+action+': '+t.slice(0,120)); }
     }));
 }
 /* Copy text to the clipboard, feature-detecting the async Clipboard API (absent

@@ -15,12 +15,12 @@ Tag="server"
 <header class="crf-fleet-title">
   <h1>Runner fleet</h1>
   <div class="crf-toolbar" id="crf-fleet-toolbar">
-    <uui-button id="crf-fleet-start" size="xs" onclick="crfAction('start')">Start</uui-button>
-    <uui-button variant="secondary" size="xs" onclick="crfAction('stop')">Stop fleet</uui-button>
-    <uui-button variant="secondary" size="xs" onclick="crfAction('restart')">Restart</uui-button>
-    <uui-button variant="outline" size="xs" onclick="crfAction('validate')">Validate (no token)</uui-button>
+    <button class="crf-control crf-control-primary" type="button" id="crf-fleet-start" onclick="crfAction('start')">Start</button>
+    <button class="crf-control" type="button" onclick="crfAction('stop')">Stop fleet</button>
+    <button class="crf-control" type="button" onclick="crfAction('restart')">Restart</button>
+    <button class="crf-control" type="button" onclick="crfAction('validate')">Validate (no token)</button>
     <span class="crf-scale" id="crf-static-scale" style="display:none">Scale to <input type="number" id="crf-n" min="0" max="20" value="4">
-    <uui-button variant="secondary" size="xs" onclick="crfScale()">Scale</uui-button></span>
+    <button class="crf-control" type="button" onclick="crfScale()">Scale</button></span>
   </div>
 </header>
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
@@ -75,7 +75,7 @@ Tag="server"
 <div class="crf-console">
   <div class="crf-console-head">
     <h2>Activity</h2>
-    <uui-button variant="outline" size="xs" onclick="crfCopyFrom('crf-log',this)">Copy</uui-button>
+    <button class="crf-control" type="button" onclick="crfCopyFrom('crf-log',this)">Copy</button>
   </div>
   <div id="crf-log-poll" class="crf-log-poll" style="display:none">
     <time id="crf-log-poll-time"></time><span>Latest scheduler update</span>
@@ -157,6 +157,8 @@ Tag="server"
   .crf-rec-item{margin-top:3px}.crf-rec-high{color:var(--crf-err)}.crf-rec-medium{color:var(--crf-busy)}
   .crf-rec-job{display:inline-block;margin:4px 6px 0 0;padding:2px 6px;border:1px solid var(--border-color);border-radius:8px;font-size:11px}
   .crf-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:8px 12px;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-surface)}
+  .crf-phase-tag{display:inline-block;padding:2px 7px;border:1px solid currentColor;border-radius:20px;font-size:11px}
+  .crf-phase-error{color:var(--crf-err)}
   #crf-jit-action-log{border:1px solid var(--crf-edge);border-radius:var(--crf-radius);overflow:hidden;background:var(--crf-raised)}
   #crf-jit-action-log summary{padding:10px 14px;font-size:13px;font-weight:650;cursor:pointer}
   .crf-scale{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--alt-text-color);font-size:13px}
@@ -520,10 +522,9 @@ function crfRefresh(){
     if(!rs.length){
       tb.innerHTML='<div class="crf-empty"><span class="crf-ball"></span>'+
         '<div><strong>No managed runners</strong><div class="crf-muted">Configured for '+crfEsc(d.configured||0)+' — start the '+(provider==='gitlab'?'GitLab':'GitHub')+' fleet.</div></div>'+
-        '<uui-button size="sm"'+(crfDark()?' class="dark"':'')+' onclick="crfAction(\'start\')">Start the fleet</uui-button></div>';
+        '<button class="crf-control crf-control-primary" type="button" onclick="crfAction(\'start\')">Start the fleet</button></div>';
       return;
     }
-    const dark=crfDark()?' class="dark"':'';
     // In-place fast-path: rebuilding crf-bays-body's innerHTML every 5s recreates every
     // <uui-badge> web component and drops keyboard focus / text selection on each poll.
     // Most polls are steady-state — same runners and jobs, only CPU/mem/elapsed ticking —
@@ -553,7 +554,7 @@ function crfRefresh(){
       const running=r.state==='running';
       const ph=running?r.phase:'exited';
       const ball=running?('crf-ball-'+r.phase):'crf-ball';
-      const bvar=ph==='busy'?'orange':ph==='idle'?'green':ph==='error'?'red':'gray';
+      const phaseTint=ph==='busy'?'crf-c-busy':ph==='idle'?'crf-c-ok':ph==='error'?'crf-phase-error':'';
       let jobHtml;
       const v=crfVolatile(r);
       if(running&&r.phase==='busy'){
@@ -572,7 +573,7 @@ function crfRefresh(){
       return '<div class="crf-bay" data-name="'+crfEsc(r.name)+'" tabindex="0" role="button" aria-expanded="'+(window.CRF_DRAWER===r.name?'true':'false')+'" aria-label="Runner '+crfEsc(r.name)+', toggle log">'+
         '<span class="crf-ball '+ball+'"></span>'+
         '<span class="crf-name">'+crfEsc(r.name)+'</span>'+
-        '<span class="crf-phase"><uui-badge variant="'+bvar+'" size="xs"'+dark+'>'+crfEsc(ph)+'</uui-badge></span>'+
+        '<span class="crf-phase"><span class="crf-phase-tag '+phaseTint+'">'+crfEsc(ph)+'</span></span>'+
         '<span class="'+jobCls+'" title="'+crfEsc(r.job||(r.job_id?'job #'+r.job_id:''))+'">'+jobHtml+'</span>'+
         '<span class="crf-usage">'+crfBar(v.cpuPct)+'<span class="crf-uval">'+v.cpuTxt+'</span></span>'+
         '<span class="crf-usage">'+crfBar(v.memPct)+'<span class="crf-uval">'+v.memTxt+'</span></span>'+
@@ -713,7 +714,7 @@ document.getElementById('crf-bays-body').addEventListener('click',e=>{
   if(fg){ const b=fg.closest('.crf-bay[data-name]'); if(b) crfForceForgetGitLab(b.dataset.name); return; }
   const rc=e.target.closest('.crf-recycle');
   if(rc){ const b=rc.closest('.crf-bay[data-name]'); if(b) crfRecycle(b.dataset.name); return; }
-  if(e.target.closest('a,uui-button,.crf-bay-drawer')) return;
+  if(e.target.closest('a,button,.crf-bay-drawer')) return;
   const row=e.target.closest('.crf-bay[data-name]'); if(!row) return;
   crfToggleDrawer(row.dataset.name);
 });

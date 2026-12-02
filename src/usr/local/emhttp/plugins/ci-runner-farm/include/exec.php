@@ -257,6 +257,34 @@ function dockerfile_paths($cfgdir, $plugin, $provider) {
 }
 
 switch ($action) {
+  case 'branding-destination':
+  case 'branding-upload':
+  case 'branding-reset-logo':
+    require_once __DIR__ . '/arcon-branding.php';
+    $error = null;
+    $logoPath = "$CFGDIR/arcon-logo-upload";
+    if ($action === 'branding-destination') {
+      $destination = crf_branding_destination($_POST['destination'] ?? null);
+      if ($destination === null) $error = 'Enter a local Unraid path such as /Compose.';
+      elseif (!write_secret("$CFGDIR/arcon-logo-destination", $destination)) $error = 'Could not save the destination.';
+    } elseif ($action === 'branding-upload') {
+      $upload = $_FILES['logo'] ?? [];
+      $tmp = $upload['tmp_name'] ?? null;
+      $image = ($upload['error'] ?? null) === UPLOAD_ERR_OK && is_string($tmp) && is_uploaded_file($tmp)
+        ? @file_get_contents($tmp, false, null, 0, CRF_BRANDING_LIMIT + 1) : false;
+      if (!is_string($image) || !crf_branding_logo_type($image)) {
+        $error = 'Choose a PNG, JPEG, or WebP under 512 KiB and no larger than 2048 × 2048.';
+      } elseif (!write_secret($logoPath, $image)) {
+        $error = 'Could not save the logo.';
+      }
+    } elseif (is_file($logoPath) && !@unlink($logoPath) && is_file($logoPath)) {
+      $error = 'Could not restore the default logo.';
+    }
+    echo crf_json($error === null
+      ? ['ok' => true] + crf_branding_state($CFGDIR)
+      : ['ok' => false, 'error' => $error]);
+    break;
+
   case 'status-json':
     [$out, $rc] = run_json(escapeshellarg($SCRIPT) . ' status-json');
     // runner-farm.sh already emits JSON; pass it through verbatim. Empty stdout means

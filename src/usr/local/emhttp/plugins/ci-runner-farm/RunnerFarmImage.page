@@ -95,9 +95,9 @@ DFBLOCK;
     <span class="crfi-path"><span class="crf-ball crfi-dot" id="crfi-dirty" title="Unsaved changes"></span><code id="crfi-df-path"><?=crf_html($crf_df)?></code></span>
     <span class="crfi-editor-tools">
       <span class="crfi-status"><span class="crf-ball" id="crfi-build-ball" style="display:none"></span><span id="crf-build-status" class="crf-muted"></span></span>
-      <uui-button variant="ghost" size="xs" onclick="crfiResetDf()">Reset to shipped default</uui-button>
-      <uui-button variant="secondary" size="xs" onclick="crfSaveDf()">Save Dockerfile</uui-button>
-      <uui-button size="xs" onclick="crfBuild()">Save + Build</uui-button>
+      <button type="button" class="crf-control" onclick="crfiResetDf()">Reset to shipped default</button>
+      <button type="button" class="crf-control" onclick="crfSaveDf()">Save Dockerfile</button>
+      <button type="button" class="crf-control crf-control-primary" onclick="crfBuild()">Save + Build</button>
     </span>
   </div>
   <div id="crfi-ace"></div>
@@ -107,7 +107,7 @@ DFBLOCK;
 <div class="crf-console">
   <div class="crf-console-head">
     <span>Build log</span>
-    <uui-button variant="outline" size="xs" onclick="crfCopyFrom('crf-build-log',this)">Copy</uui-button>
+    <button type="button" class="crf-control" onclick="crfCopyFrom('crf-build-log',this)">Copy</button>
   </div>
   <div id="crf-build-log" class="crf-console-body"><span class="crf-muted">Build output appears here. Set Image source to Built-in on the Settings tab and restart the fleet to use the new <?= $crf_provider === 'gitlab' ? 'default job' : 'runner' ?> image.</span></div>
 </div>

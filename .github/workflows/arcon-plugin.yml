@@ -1,0 +1,82 @@
+name: Publish Arcon plugin
+
+on:
+  push:
+    tags:
+      - 'v*-arcon.*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'yo-less/ci-runner-farm'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: go.sum
+      - name: Test and package
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-arcon\.[1-9][0-9]*$ ]]
+          bash tests/github-jit.sh
+          bash tests/config-parity.sh
+          bash tests/runner-registration.sh
+          bash tests/github-rate-budget.sh
+          bash tests/autoscale-queue.sh
+          for script in src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit*.sh; do
+            bash -n "$script"
+          done
+
+          export DATE="$(git show -s --format=%ct HEAD | date -u -f <(sed 's/^/@/') +%Y.%m.%d.%H%M)"
+          INTERNAL_VERSION="${GITHUB_REF_NAME#v}" BUILD_NUMBER=0 bash build-plg.sh
+          python3 -c 'import xml.etree.ElementTree as ET; ET.parse("ci-runner-farm.plg")'
+          entity() { sed -n "s/^<!ENTITY $1[[:space:]]*\"\([^\"]*\)\">$/\1/p" ci-runner-farm.plg; }
+          package="$(entity packageName)"
+          [[ "$package" =~ ^ci-runner-farm-[0-9A-Za-z.-]+\.tgz$ ]]
+          test "$(entity releaseTag)" = "$GITHUB_REF_NAME"
+          test "$(entity pluginURL)" = "https://github.com/$REPO/releases/latest/download/ci-runner-farm.plg"
+          test "$(entity packageURL)" = "https://github.com/$REPO/releases/download/$GITHUB_REF_NAME/$package"
+          test "$(entity packageMD5)" = "$(md5sum ci-runner-farm.tgz | cut -d' ' -f1)"
+          tar -tzf ci-runner-farm.tgz > package-files.txt
+          grep -Fx './include/github-jit.sh' package-files.txt
+          grep -Fx './include/github-jit-entrypoint.sh' package-files.txt
+          mkdir release-assets
+          mv ci-runner-farm.plg release-assets/
+          mv ci-runner-farm.tgz "release-assets/$package"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: arcon-install-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish and verify public downloads
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name arcon-install-assets --dir release-assets
+          gh release create "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "Arcon CI Runner Farm $GITHUB_REF_NAME" \
+            --notes "Based on Unraid CI Runner Farm 3.11.1. Static allocation remains the default. Dynamic GitHub JIT allocation is opt-in. The release includes the Unraid plugin descriptor and its matching package."
+          for asset in release-assets/*; do
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/${asset##*/}" \
+              --output downloaded
+            cmp "$asset" downloaded
+          done

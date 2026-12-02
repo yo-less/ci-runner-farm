@@ -607,7 +607,8 @@ gh_api() {
   [ -n "$ACCESS_TOKEN" ] || return 1
   if [ "${GH_API_BACKGROUND:-0}" = 1 ] && ! gh_rate_allows_background; then return 3; fi
   local method="$1" path="$2" work cache="" etag="" code rc=0
-  local conditional=()
+  local conditional=() payload=()
+  [ "$#" -lt 3 ] || payload=(-H "Content-Type: application/json" --data-binary "$3")
   work="$(mktemp -d "${TMPDIR:-/tmp}/crf-gh.XXXXXX" 2>/dev/null)" || return 1
   # GH_API_NO_CACHE=1 marks a one-off GET (for example a lookup by a unique
   # runner name) whose ETag entry would never be read again.
@@ -622,7 +623,7 @@ gh_api() {
   fi
   code="$(printf 'header = "Authorization: Bearer %s"\n' "$ACCESS_TOKEN" \
     | curl -sSL -m "${GH_API_TIMEOUT:-10}" -X "$method" --config - \
-      -H "Accept: application/vnd.github+json" "${conditional[@]}" \
+      -H "Accept: application/vnd.github+json" "${conditional[@]}" "${payload[@]}" \
       -D "$work/headers" -o "$work/body" -w '%{http_code}' \
       "https://api.github.com$path" 2>/dev/null)" || code=000
   gh_rate_record "$work/headers"

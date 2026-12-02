@@ -264,7 +264,16 @@ switch ($action) {
     // empty fleet — so on a non-zero exit surface an HTTP error, which makes crfPost
     // reject and the UI show "lost connection" instead of a misleading "No managed
     // runners" card.
-    if      ($out !== '') { echo $out; }
+    if ($out !== '') {
+      $status = json_decode($out, true);
+      if (is_array($status) && ($status['github_allocation'] ?? '') === 'jit') {
+        [$jit, $jitRc] = run_json(escapeshellarg($SCRIPT) . ' github-jit-status');
+        $status['jit'] = $jitRc === 0 ? json_decode($jit, true) : null;
+        echo crf_json($status);
+      } else {
+        echo $out;
+      }
+    }
     elseif  ($rc === 0)   { echo crf_json(['count'=>0,'runners'=>[]]); }
     else                  { http_response_code(500); echo crf_json(['ok'=>false,'error'=>'backend unavailable']); }
     break;

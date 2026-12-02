@@ -1,0 +1,70 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+temp="$(mktemp -d)"
+trap 'rm -rf -- "$temp"' EXIT
+CFGDIR="$temp/config"
+RUNDIR="$temp/run"
+mkdir -p "$CFGDIR" "$RUNDIR"
+source src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit.sh
+mkdir -p "$JIT_STATE"
+RUNNER_LABELS="ArCon, arcon, build"
+GH_REPOS="owner/alpha owner/beta"
+
+gh_api_pages() {
+  case "$1" in
+    *status=queued*) printf '%s\n' '{"workflow_runs":[{"id":11}]}' ;;
+    *status=in_progress*) printf '%s\n' '{"workflow_runs":[{"id":11},{"id":22}]}' ;;
+    */11/jobs*) printf '%s\n' '{"jobs":[{"id":41,"status":"queued","labels":["X64","Self-Hosted","ARCON"],"created_at":"2026-04-01"},{"id":42,"status":"queued","labels":["ubuntu-latest"]},{"id":43,"status":"queued","labels":["self-hosted","gpu"]},{"id":44,"status":"in_progress","labels":["self-hosted","arcon"]}]}' ;;
+    */22/jobs*) printf '%s\n' '{"jobs":[{"id":45,"status":"queued","labels":["self-hosted","build"],"created_at":"2026-04-02"}]}' ;;
+    *) return 1 ;;
+  esac
+}
+labels="$(jit_label_set)"
+[ "$(jq length <<< "$labels")" = 5 ]
+[ "$(jit_list_jobs owner/alpha "$labels" | jq -sc 'map(.id) | unique')" = '[41,45]' ]
+declare -A JIT_IDLE=([owner/alpha]=2)
+jit_candidate "$labels"
+[ "$JIT_CANDIDATE" = owner/beta ]
+[ "$JIT_QUEUED" = 4 ]
+JIT_IDLE=()
+echo 100 > "$JIT_STATE/served.owner+alpha"
+jit_candidate "$labels"
+[ "$JIT_CANDIDATE" = owner/beta ]
+echo 200 > "$JIT_STATE/served.owner+beta"
+jit_candidate "$labels"
+[ "$JIT_CANDIDATE" = owner/alpha ]
+
+name=ci-runner-jit-test
+jit_journal "$name" owner/alpha
+docker() { [ "$*" = "rm -v $name" ] || return 1; touch "$temp/removed"; }
+jit_registrations() { printf '[{"name":"%s","status":"online","busy":true,"id":2}]\n' "$name"; }
+jit_reconcile "$name|running"
+[ "$JIT_ACTIVE" = 1 ]
+[ ! -e "$temp/removed" ]
+jit_pending
+jit_reconcile "$name|exited"
+[ "$JIT_ACTIVE" = 1 ]
+[ -e "$temp/removed" ]
+jit_pending
+jq '.created -= 180' "$JIT_STATE/$name.json" > "$temp/old"
+mv "$temp/old" "$JIT_STATE/$name.json"
+jit_registrations() { printf '[{"name":"%s","status":"offline","busy":false,"id":2}]\n' "$name"; }
+gh_api() { [ "$*" = "DELETE /repos/owner/alpha/actions/runners/2" ] || return 1; touch "$temp/deregistered"; }
+jit_reconcile ""
+[ "$JIT_ACTIVE" = 0 ]
+[ -e "$temp/deregistered" ]
+if jit_pending; then exit 1; fi
+
+runner_starts_allowed() { return 0; }
+crf_storage_start_admit() { return 0; }
+growth_gate_admit() { [ "$AUTOSCALE/$AUTOSCALE_MIN/$GROWTH_BACKPRESSURE" = true/0/true ]; }
+jit_admit 1
+growth_gate_admit() { return 1; }
+if jit_admit 1; then exit 1; fi
+
+docker() { [ "$1" = ps ]; }
+touch "$JIT_STATE/drain"
+jit_tick
+jq -e '.active == 0 and (.reason | startswith("Draining"))' "$JIT_STATUS" >/dev/null
+printf '%s\n' 'github-jit: routing, fairness, resource admission, drain and reconciliation passed'

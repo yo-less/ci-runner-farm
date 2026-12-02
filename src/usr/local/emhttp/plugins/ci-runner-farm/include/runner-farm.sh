@@ -126,6 +126,9 @@ RUNNER_GID="121"                      # gid of the 'runner' group
 CACHE_MOUNTS="pnpm-store:/home/runner/.local/share/pnpm/store npm:/home/runner/.npm yarn:/home/runner/.cache/yarn ms-playwright:/home/runner/.cache/ms-playwright"
 # ---- autoscaling (live runner state; provider API queue is display-only) -----
 AUTOSCALE="false"                     # true => a daemon grows/shrinks the fleet by demand
+GITHUB_ALLOCATION="static"
+JIT_POLL_INTERVAL="30"
+JIT_RUNNER_GROUP_ID="1"
 AUTOSCALE_MIN="2"                     # never go below this many runners
 AUTOSCALE_MAX="16"                    # never go above this many
 AUTOSCALE_MIN_IDLE="2"                # keep at least this many idle (warm) runners as headroom
@@ -199,7 +202,7 @@ SHARED_IMAGE_CACHE NETWORK_ISOLATION RUNNER_NETWORK RUNNER_DNS ARTIFACT_ENDPOINT
 AUTOSCALE_MAX AUTOSCALE_MIN_IDLE AUTOSCALE_STEP AUTOSCALE_INTERVAL \
 AUTOSCALE_IDLE_GRACE GROWTH_BACKPRESSURE GROWTH_CPU_CEILING GROWTH_MEMORY_RESERVE \
 IMAGE_AUTOUPDATE IMAGE_AUTOUPDATE_INTERVAL IMAGE_DRAIN_TIMEOUT \
-DASHBOARD_WIDGET_ENABLE"
+DASHBOARD_WIDGET_ENABLE GITHUB_ALLOCATION JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID"
 
 # The subset of the allowlist whose values reach arithmetic contexts ($(( )), seq,
 # sleep, integer tests). Bash EVALUATES the contents of a variable used inside
@@ -209,13 +212,16 @@ DASHBOARD_WIDGET_ENABLE"
 # RUNNER_MEMORY and WORK_TMPFS_SIZE (unit-suffixed).
 CFG_NUMERIC_KEYS="STORAGE_START_MIN_BYTES STORAGE_START_MIN_INODES RUNNER_COUNT MIRROR_PORT AUTOSCALE_MIN AUTOSCALE_MAX AUTOSCALE_MIN_IDLE \
 AUTOSCALE_STEP AUTOSCALE_INTERVAL AUTOSCALE_IDLE_GRACE IMAGE_AUTOUPDATE_INTERVAL \
-IMAGE_DRAIN_TIMEOUT GITLAB_SHUTDOWN_TIMEOUT GITLAB_SHM_SIZE DOCKER_CACHE_MIN_FREE_PERCENT DOCKER_STORE_BUDGET_GIB GROWTH_CPU_CEILING"
+IMAGE_DRAIN_TIMEOUT GITLAB_SHUTDOWN_TIMEOUT GITLAB_SHM_SIZE DOCKER_CACHE_MIN_FREE_PERCENT DOCKER_STORE_BUDGET_GIB GROWTH_CPU_CEILING JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID"
 
 # Read ci-runner-farm.cfg WITHOUT sourcing it (the file is written by the web form, so
 # sourcing would execute anything a crafted value smuggled in). Parse KEY="value"
 # lines ourselves and assign via printf -v — a literal string set, never eval'd —
 # and only for keys on the allowlist above.
 load_cfg() {
+  GITHUB_ALLOCATION="static"
+  JIT_POLL_INTERVAL="30"
+  JIT_RUNNER_GROUP_ID="1"
   # Omitting an optional policy is an explicit opt-out on daemon reload.
   DOCKER_CACHE_BUILDERS=""
   DOCKER_JOB_PRUNE="false"
@@ -3381,6 +3387,10 @@ cmd_reconcile_drain() {
 # slow). Safe no-op when nothing is stale (the drain exits on the first count). Output
 # shows in the Apply progress frame — human text, not JSON.
 cmd_reconcile_config() {
+  if [ "$GITHUB_ALLOCATION" = jit ] || jit_pending; then
+    echo "Allocation settings saved. Use Fleet Start to enable provisioning and Fleet Stop to drain."
+    return 0
+  fi
   validate_runner_mode || { err "cannot reconcile: $POOL_CONFIG_ERROR"; return 1; }
   if pool_mode_enabled; then
     echo "Named-pool configuration saved. Restart the fleet to apply exact pool membership, images, labels/tags, and resource limits; running jobs are not interrupted by this Apply action."
@@ -3429,6 +3439,15 @@ reconcile_stop() {
 
 cmd_start() {
   runner_starts_allowed || return 1
+  if [ "$GITHUB_ALLOCATION" = jit ]; then
+    jit_start
+    return $?
+  fi
+  if jit_pending; then
+    jit_drain || return 1
+    err "Wait for the JIT fleet to drain before starting static workers."
+    return 1
+  fi
   validate_runner_mode || { err "$POOL_CONFIG_ERROR"; return 1; }
   local start_failed=0
   pool_tokens_ready || { err "one or more required $(provider_token_name) credentials are missing or invalid"; return 1; }
@@ -3634,6 +3653,13 @@ cleanup_orphan_github_validations() {
 # token — so a later Start rebuilds the container with its cache warm; only the
 # container is removed here, not the cached layers.
 cmd_stop() {
+  if [ "$GITHUB_ALLOCATION" = jit ] || jit_pending; then
+    jit_drain || return 1
+    if jit_pending; then
+      err "JIT runners are draining. Shared networking and cache remain in use. Try Stop again after the runners exit."
+      return 1
+    fi
+  fi
   # Cancel every process that can create fleet resources before examining the
   # current Docker state. In particular, a sleeping boot worker must not wake
   # after Stop/uninstall and recreate the farm from retained credentials.
@@ -3777,6 +3803,7 @@ scrub_gitlab_registry_auth_locked() {
 }
 
 cmd_credential_clear_github_token() {
+  jit_pending && { err "Wait for JIT registrations to drain before clearing the GitHub credential."; return 1; }
   local token_removed=false host_auth_removed=false ok=false error=""
 
   # Preserve the endpoint's historical partial-success contract: attempt the
@@ -3958,6 +3985,8 @@ cmd_credential_clear_registry_token() {
 }
 
 cmd_scale() {
+  [ "$GITHUB_ALLOCATION" != jit ] || { err "Set Runner count in Settings to change JIT capacity."; return 1; }
+  jit_pending && { err "Wait for the JIT fleet to drain before scaling static workers."; return 1; }
   local target="$1" failed=0
   pool_mode_enabled && { err "manual scale is not available in named-pool mode; edit each pool's fixed capacity and restart the fleet"; return 1; }
   # Server-side validate + clamp. The form's max="20" is presentation-only, so a
@@ -4972,7 +5001,7 @@ cmd_status_json() {
   fi
   local recommendations; recommendations="$(cmd_recommendations_json 2>/dev/null)"
   [ -n "$recommendations" ] || recommendations='{"version":1,"source":"live-heuristic","confidence":"low","queue":{"count":-1,"age":999999},"usage_age":999999,"history":{"keys":0,"samples":0,"last_completed":0,"retention_days":90},"summary":"Recommendation data is temporarily unavailable.","recommendations":[],"jobs":[]}'
-  echo "{\"provider\":\"$CI_PROVIDER\",\"mode\":\"$RUNNER_MODE\",\"count\":$(echo "$names" | grep -c . ),\"configured\":${configured},\"token\":$(pool_tokens_ready 2>/dev/null && echo true || echo false),\"autoscale\":\"${as} [${AUTOSCALE_MIN}-${AUTOSCALE_MAX}, buffer ${AUTOSCALE_MIN_IDLE}]${growth}\",\"image_autoupdate\":\"$(echo "$iu" | json_escape)\",\"warning\":\"${warn}\",\"security\":\"${sec}\",\"stale\":${stalec},\"pools\":${pools},\"recommendations\":${recommendations},\"docker_store_budget\":${store_budget},\"runners\":${out}}"
+  echo "{\"provider\":\"$CI_PROVIDER\",\"github_allocation\":\"${GITHUB_ALLOCATION//[^a-z]/}\",\"mode\":\"$RUNNER_MODE\",\"count\":$(echo "$names" | grep -c . ),\"configured\":${configured},\"token\":$(pool_tokens_ready 2>/dev/null && echo true || echo false),\"autoscale\":\"${as} [${AUTOSCALE_MIN}-${AUTOSCALE_MAX}, buffer ${AUTOSCALE_MIN_IDLE}]${growth}\",\"image_autoupdate\":\"$(echo "$iu" | json_escape)\",\"warning\":\"${warn}\",\"security\":\"${sec}\",\"stale\":${stalec},\"pools\":${pools},\"recommendations\":${recommendations},\"docker_store_budget\":${store_budget},\"runners\":${out}}"
 }
 
 # Aggregate-only status for the Main -> Dashboard nchan widget: {count,up,busy,idle}.
@@ -5575,7 +5604,11 @@ cmd_boot_autostart() {
   # uses: on a Docker-service restart (no reboot) the autoscale/image daemons may
   # still be alive and ticking, so an unlocked cmd_start here would race them into
   # duplicate 'docker run's. The long readiness wait above stays OUTSIDE the lock.
-  with_fleet_lock wait cmd_start
+  if [ -e "$JIT_STATE/drain" ] && [ "$GITHUB_ALLOCATION" = jit ]; then
+    with_fleet_lock wait jit_drain
+  else
+    with_fleet_lock wait cmd_start
+  fi
 }
 
 boot_autostart_stop() {
@@ -5660,6 +5693,10 @@ cmd_docker_stopping() {
   ) 8>"$RUNDIR/fleet.lock"
 }
 
+# shellcheck source=github-jit.sh
+source "$PROVIDER_DIR/../github-jit.sh"
+JIT_ENTRYPOINT="$PROVIDER_DIR/../github-jit-entrypoint.sh"
+
 # Test harnesses may source the engine to exercise adapter functions with
 # mocked Docker/curl endpoints. Production execution never sets this flag.
 if [ "${CRF_SOURCE_ONLY:-0}" = 1 ]; then
@@ -5668,6 +5705,9 @@ fi
 
 case "${1:-status}" in
   start)        with_fleet_lock wait cmd_start ;;
+  github-jit-daemon) jit_daemon ;;
+  github-jit-drain) with_fleet_lock wait jit_drain ;;
+  github-jit-status) if [ -f "$JIT_STATUS" ]; then cat "$JIT_STATUS"; else printf '{}\n'; fi ;;
   boot-autostart)   cmd_boot_autostart ;;
   docker-stopping)  cmd_docker_stopping ;;
   stop)         with_fleet_lock wait cmd_stop ;;

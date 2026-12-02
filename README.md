@@ -933,6 +933,41 @@ Farm manages its own runner containers with the configured CPU quotas, CPU
 sets, memory limits, images, labels and per-pool counts. GitHub Actions or
 GitLab workflows own builds, temporary VMs, output and job artifacts.
 
+### GitHub dynamic JIT allocation
+
+Static round-robin is the default. Dynamic JIT is available for a single
+Linux x64 GitHub fleet in repository scope. The controller polls the most
+recent attempts of queued and in-progress workflow runs in the configured
+repositories. It counts eligible queued jobs by repository using the
+configured labels plus `self-hosted`, `linux` and `x64`. GitHub assigns
+the job to a runner. Least recently served repositories have first access to
+available capacity, with the oldest eligible job breaking ties.
+
+For rollout, stop static workers during an idle maintenance window, select
+Dynamic JIT in Settings, and start the fleet. Set the concurrent runner
+limit, poll interval and GitHub runner group ID in Settings. Use a controller
+credential with Actions read and Administration write access to each private
+repository. Configure a workspace tmpfs and a compatible Unraid GitHub runner
+image. Disable static autoscaling, automatic image updates, host socket and
+user-share mounts, pooled Podman storage and per-store budgets. The dynamic
+scheduler uses the host CPU ceiling and memory reserve for every new worker
+and respects storage admission when it is enabled. Choose repositories and
+workflows you trust. Private DinD still uses privileged containers.
+
+The controller journals each attempted allocation before registering it.
+The worker receives only one JIT configuration and exits after one job.
+Workspace tmpfs and its anonymous Docker volume are disposable. Configured
+package caches and the registry mirror are shared as in static mode. Fleet
+shows allocation counts, the last scheduler decision and its timestamp.
+
+Stop pauses new allocations while the controller waits for listeners to
+exit, then reconciles abandoned offline registrations. A listener that became
+idle after a job was cancelled can continue to occupy its slot. The controller
+leaves it running because the next assignment can race with a stop. A running
+listener can also survive a poll or credential failure. Wait for listeners
+and registrations to clear before restarting in static mode. An external
+Docker or host shutdown can still interrupt jobs.
+
 Farm does not expose a host-wide resource allocator, allocation SDK, ownership
 receipt API or shared memory-admission service. Other host workloads need their
 own resource configuration. Named-pool autoscaling grows within each configured

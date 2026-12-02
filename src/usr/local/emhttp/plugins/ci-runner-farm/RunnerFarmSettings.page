@@ -49,6 +49,7 @@ $defaults = [
   'DASHBOARD_WIDGET_ENABLE'=>'true',
   'AUTOSCALE'=>'false', 'AUTOSCALE_MIN'=>'2', 'AUTOSCALE_MAX'=>'16', 'AUTOSCALE_MIN_IDLE'=>'2',
   'AUTOSCALE_STEP'=>'2', 'AUTOSCALE_INTERVAL'=>'30', 'AUTOSCALE_IDLE_GRACE'=>'5',
+  'GITHUB_ALLOCATION'=>'static', 'JIT_POLL_INTERVAL'=>'30', 'JIT_RUNNER_GROUP_ID'=>'1',
   'GROWTH_BACKPRESSURE'=>'false', 'GROWTH_CPU_CEILING'=>'80', 'GROWTH_MEMORY_RESERVE'=>'8g',
 ];
 $saved_provider = ($cfg['CI_PROVIDER'] ?? $defaults['CI_PROVIDER']) === 'gitlab' ? 'gitlab' : 'github';
@@ -314,11 +315,20 @@ _(GitLab pool token)_:
 > GitLab named-pool mode only. Create one GitLab runner configuration per pool with tags matching that pool's routing/additional labels, then save its modern <code>glrt-</code> authentication token here. Tokens are stored as mode-0600 files and never in the pool record. Stop the fleet before clearing a pool token.
 :end
 
+_(GitHub allocation)_:
+: <select name="GITHUB_ALLOCATION"><option value="static" <?=crf_sel($cfg,'GITHUB_ALLOCATION','static')?>>Static round-robin</option><option value="jit" <?=crf_sel($cfg,'GITHUB_ALLOCATION','jit')?>>Dynamic JIT</option></select>
+
+_(JIT poll interval in seconds)_:
+: <input type="number" name="JIT_POLL_INTERVAL" min="15" max="600" value="<?=crf_g($cfg,'JIT_POLL_INTERVAL','30')?>">
+
+_(JIT runner group ID)_:
+: <input type="number" name="JIT_RUNNER_GROUP_ID" min="1" value="<?=crf_g($cfg,'JIT_RUNNER_GROUP_ID','1')?>">
+
 _(Concurrent runners)_:
 : <input type="number" name="RUNNER_COUNT" min="1" max="20" value="<?=crf_g($cfg,'RUNNER_COUNT','4')?>">
 
 :crf_count_plug:
-> How many runner containers to launch. Each runs one job at a time, so this equals your maximum number of concurrent builds.
+> Maximum concurrent builds. Dynamic JIT starts a runner when a matching job is queued in a configured private repository. Before switching modes, drain the previous fleet.
 :end
 
 _(Runner labels)_:

@@ -12,6 +12,7 @@ Tag="server"
 <?php include_once '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-core.php'; ?>
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
+<div id="crf-jit" class="crf-banner" style="display:none" role="status"></div>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
 
 <div class="crf-stats" id="crf-stats">
@@ -251,6 +252,14 @@ function crfRefresh(){
   window.__crfBusyStatus=true;
   crfPost({action:'status-json'}).then(d=>{
     window.CRF_LAST=d;
+    const jit=document.getElementById('crf-jit');
+    jit.style.display=d.github_allocation==='jit'?'block':'none';
+    const schedule=d.jit;
+    jit.textContent=schedule?.reason
+      ? 'Dynamic JIT · '+schedule.active+' allocated'+(schedule.queued>=0?' · '+schedule.queued+' matching queued':'')
+        +' · '+schedule.reason+(schedule.repository?' ('+schedule.repository+')':'')
+        +' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString()
+      : 'Dynamic JIT · Start the fleet to begin polling';
     crfRenderRecommendations(d.recommendations);
     const provider=(d.provider==='gitlab'||d.provider==='github')?d.provider:((d.runners||[]).some(r=>r.provider==='gitlab')?'gitlab':'github');
     const warn=document.getElementById('crf-warn');

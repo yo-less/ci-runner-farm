@@ -1,0 +1,283 @@
+#!/bin/bash
+# Called under the fleet lock. Each journal entry is durable before GitHub or
+# Docker mutations, and contains only runner metadata, never a JIT credential.
+JIT_LABEL=net.unraid.ci-runner-farm.jit
+JIT_STATE="$CFGDIR/github-jit"
+JIT_STATUS="$RUNDIR/github-jit-status.json"
+
+jit_diagnostic() {
+  local message="$1" active="${2:-0}" queued="${3:--1}" repo="${4:-}"
+  local tmp
+  tmp="$(mktemp "$RUNDIR/jit-status.XXXXXX")" || return 1
+  jq -n --arg reason "$message" --arg repository "$repo" --argjson active "$active" \
+    --argjson queued "$queued" --argjson updated "$(date +%s)" \
+    '{reason:$reason, repository:$repository, active:$active, queued:$queued, updated:$updated}' > "$tmp" &&
+    mv -f -- "$tmp" "$JIT_STATUS" || { rm -f -- "$tmp"; return 1; }
+}
+
+jit_pending() {
+  local record
+  for record in "$JIT_STATE"/ci-runner-jit-*.json; do
+    [ ! -e "$record" ] || return 0
+  done
+  return 1
+}
+
+jit_validate() {
+  [ "$CI_PROVIDER" = github ] && [ "$GH_SCOPE" = repo ] &&
+    [ "$RUNNER_MODE" = single ] && [ "$AUTOSCALE" = false ] &&
+    [ "$IMAGE_AUTOUPDATE" = false ] && [ "$PODMAN_POOL_STORAGE" = false ] &&
+    [ "$DOCKER_STORE_BUDGET_GIB" = 0 ] && [ -z "$USER_SHARE_MOUNTS" ] &&
+    [ -n "$WORK_TMPFS_SIZE" ] && [ "$SHARE_DOCKER_SOCK" = false ] &&
+    [ "$RUNNER_COUNT" -ge 1 ] && [ "$RUNNER_COUNT" -le 20 ] &&
+    [ "$JIT_POLL_INTERVAL" -ge 15 ] && [ "$JIT_POLL_INTERVAL" -le 600 ] &&
+    [ "$JIT_RUNNER_GROUP_ID" -ge 1 ] && command -v jq >/dev/null ||
+    { err "JIT requires GitHub repository scope, single fleet, workspace tmpfs, and valid limits. Disable static autoscale, automatic image updates, host socket, share mounts, pooled Podman and per-store budgets."; return 1; }
+  [ "$(uname -m)" = x86_64 ] || { err "This JIT runner profile requires Linux x64."; return 1; }
+  [ -n "$GH_REPOS" ] && [ -n "$RUNNER_LABELS" ] || return 1
+  local repo
+  for repo in $GH_REPOS; do
+    [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ && "${repo#*/}" != . && "${repo#*/}" != .. ]] || return 1
+  done
+}
+
+jit_label_set() {
+  jq -cn --arg labels "$RUNNER_LABELS" \
+    '(["self-hosted","linux","x64"] + ($labels | split(",") | map(gsub("^ +| +$";"") | select(length > 0)))) | unique_by(ascii_downcase)'
+}
+
+jit_list_jobs() {
+  local repo="$1" labels="$2" status runs ids id jobs
+  # A running workflow can have queued matrix jobs and newly unblocked jobs.
+  for status in queued in_progress; do
+    runs="$(gh_api_pages "/repos/$repo/actions/runs?status=$status&per_page=100" workflow_runs)" || return 1
+    ids="$(jq -rs 'map(.workflow_runs[]) | unique_by(.id) | .[].id' <<< "$runs")" || return 1
+    for id in $ids; do
+      jobs="$(gh_api_pages "/repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" jobs)" || return 1
+      jq -cs --argjson labels "$labels" '
+        ($labels | map(ascii_downcase)) as $have |
+        map(.jobs[])[] | select(.status == "queued") |
+        (.labels | map(ascii_downcase)) as $need |
+        select(($need | index("self-hosted")) != null and ($need - $have | length) == 0) |
+        {id, created_at}' <<< "$jobs" || return 1
+    done
+  done
+}
+
+jit_journal() {
+  local name="$1" repo="$2" tmp
+  tmp="$(mktemp "$JIT_STATE/.journal.XXXXXX")" || return 1
+  jq -n --arg repository "$repo" --argjson created "$(date +%s)" \
+    '{repository:$repository, created:$created}' > "$tmp" &&
+    mv -f -- "$tmp" "$JIT_STATE/$name.json" && sync -f "$JIT_STATE" ||
+    { rm -f -- "$tmp"; return 1; }
+}
+
+jit_launch() {
+  local repo="$1" labels="$2" name body response config
+  name="ci-runner-jit-$(tr -d '-' < /proc/sys/kernel/random/uuid)"
+  local image
+  image="$(effective_image)" || return 1
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    [ "$IMAGE_SOURCE" = remote ] && github_prepare_remote_image "$image" >/dev/null || return 1
+  fi
+  local EPHEMERAL=true NO_REGISTER=1 GH_REPOS="$repo" ARGS_TMPDIR='' ARGS=() arg rebuilt=()
+  github_build_args 1 "$name" || return 1
+  if [ "$DIND" = true ]; then
+    rmdir -- "$CACHE_ROOT/docker/$name" "$CACHE_ROOT/dind-logs/$name" || return 1
+  fi
+  local index
+  for ((index=0; index<${#ARGS[@]}-1; index++)); do
+    arg="${ARGS[index]}"
+    case "$arg" in
+      "${MANAGED_LABEL%=*}=true") arg="$JIT_LABEL=true" ;;
+      "$GITHUB_RUNNER_NAME_LABEL="*) arg="$GITHUB_RUNNER_NAME_LABEL=$name" ;;
+      "$CACHE_ROOT/docker/$name:/var/lib/docker") arg="/var/lib/docker" ;;
+      -v)
+        if [ "${ARGS[index+1]}" = "$CACHE_ROOT/dind-logs/$name:/var/log/dind" ]; then
+          index=$((index+1))
+          continue
+        fi ;;
+    esac
+    rebuilt+=("$arg")
+  done
+  # This is an anonymous volume. Removing the container with -v reclaims it.
+  # The configured package caches and registry mirror remain available.
+  image="${ARGS[-1]}"
+  jit_journal "$name" "$repo" || return 1
+  body="$(jq -cn --arg name "$name" --argjson labels "$labels" --argjson group "$JIT_RUNNER_GROUP_ID" \
+    '{name:$name,labels:$labels,runner_group_id:$group,work_folder:"_work"}')" || return 1
+  response="$(GH_API_BACKGROUND=1 gh_api POST "/repos/$repo/actions/runners/generate-jitconfig" "$body")" || return 1
+  config="$(jq -er '.encoded_jit_config | strings | select(test("^[A-Za-z0-9+/=_-]+$"))' <<< "$response")" || return 1
+  docker run "${rebuilt[@]}" --pull=never --init --entrypoint /bin/bash \
+    --mount "type=bind,src=$JIT_ENTRYPOINT,dst=/crf-jit-entrypoint.sh,readonly" \
+    --env-file <(printf 'CRF_JIT_CONFIG=%s\n' "$config") --label "$JIT_LABEL.repository=$repo" \
+    "$image" /crf-jit-entrypoint.sh >/dev/null 2>&1
+}
+
+jit_registrations() {
+  gh_api_pages "/repos/$1/actions/runners?per_page=100" runners |
+    jq -cs 'map(.runners[]) | unique_by(.id)'
+}
+
+jit_reconcile() {
+  local containers="$1" journal name repo state remote registered id now created
+  local -A registry=()
+  now="$(date +%s)"
+  JIT_ACTIVE=0
+  JIT_IDLE=()
+  for journal in "$JIT_STATE"/ci-runner-jit-*.json; do
+    [ -f "$journal" ] || continue
+    name="${journal##*/}"; name="${name%.json}"
+    repo="$(jq -er '.repository | strings | select(test("^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$"))' "$journal")" || return 1
+    created="$(jq -er '.created | numbers | floor' "$journal")" || return 1
+    state="$(awk -F'|' -v name="$name" '$1 == name {print $2}' <<< "$containers")"
+    if [ "$state" = exited ] || [ "$state" = created ] || [ "$state" = dead ]; then
+      # Docker refuses removal if a concurrent start put this container back
+      # into running state. Never force-remove or stop a live listener.
+      docker rm -v "$name" >/dev/null 2>&1 || return 1
+      state=""
+    fi
+    if [ "$state" = "" ] && [ "$((now-created))" -lt 120 ]; then
+      JIT_ACTIVE=$((JIT_ACTIVE+1))
+      JIT_IDLE["$repo"]=$((${JIT_IDLE[$repo]:-0}+1))
+      continue
+    fi
+    if [ -z "${registry[$repo]:-}" ]; then
+      registry["$repo"]="$(GH_API_BACKGROUND=1 jit_registrations "$repo")" || return 1
+    fi
+    remote="${registry[$repo]}"
+    registered="$(jq -c --arg name "$name" '[.[] | select(.name == $name)] | last // null' <<< "$remote")" || return 1
+    if [ -n "$state" ]; then
+      JIT_ACTIVE=$((JIT_ACTIVE+1))
+      if [ "$(jq -r '.busy // false' <<< "$registered")" = false ]; then
+        JIT_IDLE["$repo"]=$((${JIT_IDLE[$repo]:-0}+1))
+      fi
+      continue
+    fi
+    id="$(jq -r 'select(.status == "offline" and .busy == false) | .id' <<< "$registered")" || return 1
+    if [ -n "$id" ]; then
+      GH_API_BACKGROUND=1 gh_api DELETE "/repos/$repo/actions/runners/$id" >/dev/null || return 1
+    elif [ "$registered" != null ]; then
+      JIT_ACTIVE=$((JIT_ACTIVE+1))
+      continue
+    fi
+    rm -f -- "$journal" || return 1
+  done
+  # An unjournaled container must still count against capacity. Leave it alone
+  # and require operator investigation before admitting any new work.
+  for name in $(cut -d'|' -f1 <<< "$containers"); do
+    [ -f "$JIT_STATE/$name.json" ] && continue
+    state="$(awk -F'|' -v name="$name" '$1 == name {print $2}' <<< "$containers")"
+    case "$state" in
+      exited|created|dead) docker inspect "$name" >/dev/null 2>&1 || continue ;;
+    esac
+    return 1
+  done
+}
+
+jit_candidate() {
+  # Least recently served repository wins. Queue age breaks ties. The cursor
+  # is persisted before launch so a repeatedly failing repository cannot lead
+  # every poll. Idle and booting runners cover demand for their own repository.
+  local repo jobs count oldest served candidates=''
+  JIT_QUEUED=0
+  for repo in $(printf '%s\n' $GH_REPOS | sort -u); do
+    jobs="$(jit_list_jobs "$repo" "$1")" || return 1
+    jobs="$(jq -cs 'unique_by(.id) | sort_by(.created_at)' <<< "$jobs")" || return 1
+    count="$(jq 'length' <<< "$jobs")" || return 1
+    JIT_QUEUED=$((JIT_QUEUED+count))
+    [ "$count" -gt "${JIT_IDLE[$repo]:-0}" ] || continue
+    oldest="$(jq -r '.[0].created_at // ""' <<< "$jobs")"
+    served="$(cat "$JIT_STATE/served.${repo//\//+}" 2>/dev/null || true)"
+    [[ "$served" =~ ^[0-9]{1,14}$ ]] || served=0
+    candidates+="$served|$oldest|$repo"$'\n'
+  done
+  JIT_CANDIDATE="$(printf %s "$candidates" | sort -t'|' -k1,1n -k2,2 -k3,3 | head -1 | cut -d'|' -f3)"
+}
+
+jit_admit() {
+  # The existing growth gate normally protects capacity above the static floor.
+  # JIT has no floor, so every allocation passes through the same gate.
+  local AUTOSCALE=true AUTOSCALE_MIN=0 GROWTH_BACKPRESSURE=true
+  runner_starts_allowed && crf_storage_start_admit "JIT runner" &&
+    growth_gate_admit default "$1" "JIT runner"
+}
+
+jit_tick() {
+  local containers labels static active=0
+  local -A JIT_IDLE=()
+  local JIT_ACTIVE JIT_QUEUED JIT_CANDIDATE
+  containers="$(docker ps -a --filter "label=$JIT_LABEL=true" --format '{{.Names}}|{{.State}}')" ||
+    { jit_diagnostic "Docker inventory unavailable"; return 1; }
+  jit_reconcile "$containers" ||
+    { jit_diagnostic "Reconciliation paused. Check GitHub access, API limits and runner inventory."; return 1; }
+  active="$JIT_ACTIVE"
+  if [ -e "$JIT_STATE/drain" ] || [ "$GITHUB_ALLOCATION" != jit ]; then
+    jit_diagnostic "Draining. Existing listeners can finish and no new runners are provisioned." "$active"
+    return 0
+  fi
+  jit_validate || { jit_diagnostic "JIT configuration is invalid" "$active"; return 1; }
+  static="$(managed_names)" || return 1
+  [ -z "$static" ] || { jit_diagnostic "Static workers must be stopped before JIT can allocate" "$active"; return 1; }
+  labels="$(jit_label_set)" || return 1
+  GH_API_BACKGROUND=1 jit_candidate "$labels" ||
+    { jit_diagnostic "Job polling paused. Check Actions read access and API limits." "$active"; return 1; }
+  if [ "$active" -ge "$RUNNER_COUNT" ]; then
+    jit_diagnostic "Concurrent runner limit reached" "$active" "$JIT_QUEUED"
+  elif [ -z "$JIT_CANDIDATE" ]; then
+    jit_diagnostic "No uncovered jobs match the configured labels" "$active" "$JIT_QUEUED"
+  elif ! jit_admit "$((active+1))"; then
+    jit_diagnostic "Host resource policy paused new allocations" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
+  elif ! printf '%s\n' "$(date +%s%3N)" > "$JIT_STATE/served.${JIT_CANDIDATE//\//+}"; then
+    jit_diagnostic "Could not persist repository scheduling order" "$active" "$JIT_QUEUED"
+  elif ! GH_API_BACKGROUND=1 gh_api GET "/repos/$JIT_CANDIDATE" | jq -e '.private == true' >/dev/null; then
+    jit_diagnostic "JIT requires a verified private repository" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
+    return 1
+  elif jit_launch "$JIT_CANDIDATE" "$labels"; then
+    jit_diagnostic "Started a single-job runner" "$((active+1))" "$JIT_QUEUED" "$JIT_CANDIDATE"
+  else
+    jit_diagnostic "Runner start failed. Check JIT administration permissions and the runner image." "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
+    return 1
+  fi
+}
+
+jit_daemon() {
+  { exec 8>&- 7>&- 9>&-; } 2>/dev/null || true
+  (
+    flock -n 6 || exit 0
+    while true; do
+      with_fleet_lock try jit_tick
+      load_cfg
+      if { [ "$GITHUB_ALLOCATION" != jit ] || [ -e "$JIT_STATE/drain" ]; } && ! jit_pending; then
+        break
+      fi
+      local delay="$JIT_POLL_INTERVAL"
+      [[ "$delay" =~ ^[1-9][0-9]{1,2}$ ]] && [ "$delay" -ge 15 ] && [ "$delay" -le 600 ] || delay=30
+      sleep "$delay"
+    done
+  ) 6>"$RUNDIR/github-jit-daemon.lock"
+}
+
+jit_start() {
+  jit_validate && pool_tokens_ready || return 1
+  local names
+  names="$(managed_names)" || return 1
+  [ -z "$names" ] || { err "Stop the static fleet at an idle maintenance window before starting JIT."; return 1; }
+  [ -r "$JIT_ENTRYPOINT" ] || { err "JIT runner entrypoint is missing"; return 1; }
+  if jit_pending; then
+    provision_base && firewall_prepare_replacement || return 1
+  else
+    provision_preflight || return 1
+  fi
+  (umask 077; mkdir -p "$JIT_STATE") || return 1
+  rm -f -- "$JIT_STATE/drain" || return 1
+  nohup "$0" github-jit-daemon >>"$RUNDIR/github-jit.log" 2>&1 &
+  log "GitHub JIT scheduler requested"
+}
+
+jit_drain() {
+  (umask 077; mkdir -p "$JIT_STATE" && touch "$JIT_STATE/drain") || return 1
+  nohup "$0" github-jit-daemon >>"$RUNDIR/github-jit.log" 2>&1 &
+  log "JIT provisioning paused. Existing listeners and their builds can finish."
+}

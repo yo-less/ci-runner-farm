@@ -4,6 +4,10 @@ Link="crf-header-hook"
 ---
 <style>
   .crf-header-hook{display:none!important}
+  @keyframes crf-stock-logo-fallback { from { visibility:hidden } to { visibility:visible } }
+  #header a:is([href="https://unraid.net"],[href="https://unraid.net/"],[href="https://www.unraid.net/"]) :is(img,svg):not([data-arcon-header-logo]) {
+    animation:crf-stock-logo-fallback 0s step-end 1500ms both;
+  }
 </style>
 <?php
 require_once '/usr/local/emhttp/plugins/ci-runner-farm/include/arcon-branding.php';
@@ -14,6 +18,9 @@ $crfHeaderVersion = substr(hash('sha256', implode('', array_map(
     ['arcon-header.js', 'arcon-fold-light.svg', 'arcon-fold-dark.svg']
 ))), 0, 16);
 ?>
+<?php if (crf_color_scheme() === 'arcon'): ?>
+<link rel="stylesheet" href="/plugins/ci-runner-farm/assets/arcon-theme.css?v=<?= substr(hash_file('sha256', $crfHeaderAssets . 'arcon-theme.css'), 0, 16) ?>">
+<?php endif; ?>
 <script src="/plugins/ci-runner-farm/assets/arcon-header.js?v=<?= $crfHeaderVersion ?>"
   data-version="<?= $crfHeaderVersion ?>"
   data-destination="<?= htmlspecialchars($crfHeaderBranding['destination'], ENT_QUOTES) ?>"

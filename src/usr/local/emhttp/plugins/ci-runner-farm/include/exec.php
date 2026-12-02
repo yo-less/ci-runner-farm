@@ -257,6 +257,17 @@ function dockerfile_paths($cfgdir, $plugin, $provider) {
 }
 
 switch ($action) {
+  case 'color-scheme':
+    $scheme = $_POST['scheme'] ?? null;
+    if (!in_array($scheme, ['unraid', 'arcon'], true)) {
+      echo crf_json(['ok' => false, 'error' => 'Choose Unraid or Arcon.']);
+    } elseif (!write_secret("$CFGDIR/arcon-color-scheme", $scheme)) {
+      echo crf_json(['ok' => false, 'error' => 'Could not save the color scheme.']);
+    } else {
+      echo crf_json(['ok' => true]);
+    }
+    break;
+
   case 'branding-destination':
   case 'branding-upload':
   case 'branding-reset-logo':

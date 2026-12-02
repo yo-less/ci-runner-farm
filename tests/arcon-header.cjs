@@ -10,6 +10,7 @@ function fixture() {
   let replacement;
   const original = {
     isConnected: true,
+    animate(frames, options) { this.animation = {frames, options}; },
     replaceWith(image) { replacement = image; this.isConnected = false; }
   };
   const link = {
@@ -25,6 +26,7 @@ function fixture() {
   };
   return {
     link,
+    original,
     root: {querySelector: () => link.href === 'https://unraid.net' ? link : null},
     image: () => replacement
   };
@@ -65,6 +67,9 @@ mounted.link.background = 'rgb(20, 23, 30)';
 upgraded();
 assert.equal(mounted.link.href, '/Compose');
 assert.equal(mounted.link['aria-label'], 'Arcon');
+assert.equal(boot.original.animation, undefined);
+assert.equal(mounted.original.animation.frames[0].visibility, 'hidden');
+assert.equal(mounted.original.animation.options.duration, 1500);
 assert.equal(mounted.image().src, '/plugins/ci-runner-farm/assets/arcon-fold-dark.svg?v=test-version');
 mounted.link.background = 'rgb(240, 240, 240)';
 themeChanged();

@@ -3,6 +3,11 @@ const CRF_BRANDING_DIR = '/boot/config/plugins/ci-runner-farm';
 const CRF_BRANDING_LIMIT = 524288;
 const CRF_BRANDING_DEFAULT_DESTINATION = '/Compose';
 
+function crf_color_scheme(string $dir = CRF_BRANDING_DIR): string {
+    return @file_get_contents("$dir/arcon-color-scheme", false, null, 0, 7) === 'arcon'
+        ? 'arcon' : 'unraid';
+}
+
 function crf_branding_destination($value): ?string {
     if (!is_string($value) || strlen($value) > 160 ||
         !preg_match('~^/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?\z~D', $value)) {

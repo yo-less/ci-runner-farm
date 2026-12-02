@@ -1,0 +1,38 @@
+/* Override shared WebGUI accents while keeping the selected theme's surfaces. */
+:root:root {
+  --arcon-link: #384ba8;
+  --arcon-accent: #5943a8;
+  --arcon-hover: #433085;
+  --arcon-focus: #08748b;
+  --brand-orange: var(--arcon-accent);
+  --link-color: var(--arcon-link);
+  --button-text-color: #fff;
+  --button-background: var(--arcon-accent);
+  --button-border: 1px solid var(--arcon-accent);
+  --hover-button-text-color: #fff;
+  --hover-button-background: var(--arcon-hover);
+  --checkbox-color: var(--arcon-accent);
+  --checkbox-hover-color: var(--arcon-hover);
+  --uui-color-selected: var(--arcon-accent);
+  --uui-color-selected-contrast: #fff;
+}
+
+:root:root:is(.Theme--black, .Theme--gray) {
+  --arcon-link: #9cbaff;
+  --arcon-accent: #7658cc;
+  --arcon-hover: #5943a8;
+  --arcon-focus: #59d9ee;
+}
+
+:root .nav-item:is(:focus, :hover, .active)::after,
+:root .nav-user.show:hover::after {
+  background-color: var(--arcon-focus);
+}
+
+:root #header .text-left {
+  border-right-color: var(--arcon-focus);
+}
+
+:root input:is([type="checkbox"], [type="radio"], [type="range"]) {
+  accent-color: var(--arcon-accent);
+}

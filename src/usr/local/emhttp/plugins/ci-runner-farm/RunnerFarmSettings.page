@@ -182,6 +182,21 @@ if (!function_exists('crf_sel')) { function crf_sel($cfg,$k,$val,$d=''){ global 
   <p id="crfs-branding-status" role="status"><?= $crfBranding['customLogo'] ? 'Custom logo active' : 'Built-in Fold logo active' ?></p>
 </section>
 
+<section class="crfs-branding" aria-labelledby="crfs-color-scheme-title">
+  <h2 id="crfs-color-scheme-title">Color scheme</h2>
+  <form id="crfs-color-scheme">
+    <label for="crfs-scheme">WebGUI accents</label>
+    <select id="crfs-scheme" name="scheme" aria-describedby="crfs-scheme-help">
+      <?php $crfScheme = crf_color_scheme(); ?>
+      <option value="unraid" <?= $crfScheme === 'unraid' ? 'selected' : '' ?>>Unraid default</option>
+      <option value="arcon" <?= $crfScheme === 'arcon' ? 'selected' : '' ?>>Arcon</option>
+    </select>
+    <button class="crf-control" type="submit">Save color scheme</button>
+  </form>
+  <p id="crfs-scheme-help" class="crf-muted">Arcon applies blue, cyan, and violet accents across the WebGUI. Some plugins use their own colors.</p>
+  <p id="crfs-scheme-status" role="status"></p>
+</section>
+
 <form markdown="1" name="ci_runner_farm" method="POST" action="/update.php" target="progressFrame">
 <input type="hidden" name="#file" value="ci-runner-farm/ci-runner-farm.cfg">
 <!-- Preserve the qualified infrastructure opt-in when ordinary settings are saved. -->
@@ -969,6 +984,26 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   });
   reset.addEventListener('click', () => submit({action:'branding-reset-logo'}, 'Built-in Fold logo restored.'));
 })();
+
+document.getElementById('crfs-color-scheme').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  const status = document.getElementById('crfs-scheme-status');
+  button.disabled = true;
+  status.textContent = 'Saving…';
+  try {
+    const result = await crfPost({action: 'color-scheme', scheme: form.elements.scheme.value});
+    if (result.ok) {
+      location.reload();
+      return;
+    }
+    status.textContent = result.error || 'Could not save the color scheme.';
+  } catch {
+    status.textContent = 'Could not save the color scheme. Reload the page if your session has expired.';
+  }
+  button.disabled = false;
+});
 </script>
 <script>
 /* Regroup the rendered markdown form (h3 + dl runs) into section cards laid out
@@ -988,7 +1023,7 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   kids.forEach(n=>{
     if(n.tagName==='INPUT'&&n.type==='hidden') return;
     if(/^H[2-4]$/.test(n.tagName)){ card=document.createElement('div'); card.className='crfs-card'; grid.appendChild(card); card.appendChild(n); return; }
-    if(n.querySelector&&n.querySelector('input[type=submit]')){ actions=n; return; }
+    if(n.querySelector&&n.querySelector('[name="Apply"][type="submit"]')){ actions=n; return; }
     if(card) card.appendChild(n);
   });
   for(const panel of grid.children){

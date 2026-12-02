@@ -37,6 +37,11 @@
     const original = link.querySelector('img,svg');
     if (!original || pending.has(original)) return;
     pending.add(original);
+    // The page stylesheet cannot reach the stock mark inside the header's shadow root.
+    if (root !== header) {
+      original.animate?.([{visibility: 'hidden'}, {visibility: 'visible'}],
+        {duration: 1500, easing: 'steps(1, end)'});
+    }
 
     const image = new Image();
     image.alt = '';

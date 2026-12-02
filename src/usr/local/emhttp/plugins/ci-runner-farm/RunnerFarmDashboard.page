@@ -13,67 +13,84 @@ Cond="(preg_match('/DASHBOARD_WIDGET_ENABLE\s*=\s*[\x22\x27]false[\x22\x27]/', @
  * a few tiles + an EventSource. Live status is PUSHED over the nchan
  * "ci_runner_farm" channel (see nchan/ci_runner_farm); the Nchan= header keeps
  * that publisher alive while this tile is visible. The publisher pushes an
- * AGGREGATE-ONLY payload ({count,up,busy,idle}) — the /sub channel is not behind
+ * aggregate counts and scheduler state — the /sub channel is not behind
  * the webGUI login, so no per-runner repo/branch/job detail is broadcast. */
 ?>
 <style>
-  .crfw-wrap{--crfw-accent:#527cef;--crfw-edge:color-mix(in srgb,var(--border-color,#42464e) 78%,var(--crfw-accent));--crfw-surface:color-mix(in srgb,var(--background-color,#17191e) 95%,var(--crfw-accent));display:grid;gap:10px;padding:4px}
-  .crfw-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-  .crfw-tile{border:1px solid var(--crfw-edge);border-radius:12px;background:var(--crfw-surface);padding:10px;text-align:start}
-  .crfw-v{font-size:1.9rem;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
-  .crfw-l{font-size:1.1rem;opacity:.78;margin-top:3px}
-  .crfw-busy{color:#e0a53b}
-  .crfw-idle{color:#527cef}
-  .crfw-head{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:12px;background:var(--crfw-surface);box-shadow:inset 3px 0 var(--crfw-accent);font-size:1.25rem}
-  .crfw-dot{width:9px;height:9px;border-radius:50%;background:#8a8a8a}
-  .crfw-dot.on{background:#527cef}
-  .crfw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:1.15rem}
-  .crfw-foot a{margin-left:auto}
+  .title:has(+ .crfw-wrap),.title:has(+ style + .crfw-wrap){display:none}
+  .crfw-wrap{--crfw-edge:#39444d;--crfw-muted:#b2bec9;--crfw-cyan:#59d9ee;--crfw-violet:#c294ff;max-width:76rem;margin:0 auto 2rem;padding:clamp(14px,2vw,24px);color:#f2f5f8;background:#14191e;border:1px solid var(--crfw-edge);border-radius:12px}
+  .crfw-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+  .crfw-title{display:flex;align-items:baseline;gap:8px 14px;flex-wrap:wrap}
+  .crfw-title h2{margin:0;color:inherit;font:600 clamp(2.2rem,4vw,3.2rem)/1.1 Georgia,serif;letter-spacing:-.02em;text-transform:none}
+  .crfw-state{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--crfw-edge);border-radius:999px;color:var(--crfw-muted);font-size:1.15rem}
+  .crfw-state::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+  .crfw-state[data-tone="online"]{color:var(--crfw-cyan);border-color:#275867}
+  .crfw-state[data-tone="drain"]{color:var(--crfw-violet);border-color:#5c4876}
+  .crfw-open{display:inline-block;padding:6px 10px;color:#a8bdff;border:1px solid var(--crfw-edge);border-radius:7px;text-decoration:none}
+  .crfw-open:hover,.crfw-open:focus-visible{color:var(--crfw-cyan);border-color:currentColor}
+  .crfw-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 0;padding:10px 0;border-block:1px solid var(--crfw-edge)}
+  .crfw-metrics>div{padding-inline:clamp(8px,2vw,16px);min-width:0}
+  .crfw-metrics>div+div{border-inline-start:1px solid var(--crfw-edge)}
+  .crfw-metrics dt{color:var(--crfw-muted);font-size:1.12rem}
+  .crfw-metrics dd{margin:2px 0 0;font-size:clamp(1.7rem,3vw,2.4rem);font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+  .crfw-metrics>div:nth-child(2) dd{color:var(--crfw-violet)}
+  .crfw-metrics>div:nth-child(3) dd{color:var(--crfw-cyan)}
 </style>
 
-<div class="crfw-wrap">
+<section class="crfw-wrap" aria-labelledby="crfw-title">
   <div class="crfw-head">
-    <span class="crfw-dot" id="crfw-dot"></span>
-    <strong id="crfw-state">Connecting…</strong>
+    <div class="crfw-title">
+      <h2 id="crfw-title">Runner fleet</h2>
+      <span class="crfw-state" id="crfw-state" role="status">Connecting…</span>
+    </div>
+    <a class="crfw-open" href="/RunnerFarm">Open fleet <span aria-hidden="true">↗</span></a>
   </div>
-  <div class="crfw-tiles">
-    <div class="crfw-tile"><div class="crfw-v" id="crfw-up">&ndash;</div><div class="crfw-l">Up</div></div>
-    <div class="crfw-tile"><div class="crfw-v crfw-busy" id="crfw-busy">&ndash;</div><div class="crfw-l">Busy</div></div>
-    <div class="crfw-tile"><div class="crfw-v crfw-idle" id="crfw-idle">&ndash;</div><div class="crfw-l">Idle</div></div>
-  </div>
-  <div class="crfw-foot">
-    <span id="crfw-meta">&nbsp;</span>
-    <a href="/RunnerFarm">Open Fleet ›</a>
-  </div>
-</div>
+  <dl class="crfw-metrics">
+    <div><dt id="crfw-label-1">Runners up</dt><dd id="crfw-value-1">–</dd></div>
+    <div><dt id="crfw-label-2">Busy</dt><dd id="crfw-value-2">–</dd></div>
+    <div><dt id="crfw-label-3">Idle</dt><dd id="crfw-value-3">–</dd></div>
+  </dl>
+</section>
 
 <script>
-(function(){
-  var set=function(id,v){var el=document.getElementById(id); if(el)el.textContent=v;};
-  // Show a non-live state WITHOUT pretending the counts are current: neutral dot + message.
-  var markDown=function(txt){ var dot=document.getElementById('crfw-dot'); if(dot) dot.className='crfw-dot'; set('crfw-state',txt); set('crfw-up','–'); set('crfw-busy','–'); set('crfw-idle','–'); set('crfw-meta',' '); };
-  var last=Date.now(), es;
-  function connect(){
-    es=new EventSource('/sub/ci_runner_farm');
-    es.onmessage=function(e){
-      var d; try{ d=JSON.parse(e.data); }catch(_){ return; }
-      last=Date.now();   // a frame arrived — the stream is live, even a failure sentinel; don't let the watchdog relabel it "stale"
-      if(!d || d.ok===false){ markDown('Backend unavailable'); return; }   // sentinel pushed by the publisher on failure
-      var up=(typeof d.up==='number')?d.up:0;
-      set('crfw-up',up);
-      set('crfw-busy',(typeof d.busy==='number')?d.busy:0);
-      set('crfw-idle',(typeof d.idle==='number')?d.idle:0);
-      var dot=document.getElementById('crfw-dot'); if(dot) dot.className='crfw-dot'+(up>0?' on':'');
-      set('crfw-state', up>0 ? up+' runner'+(up===1?'':'s')+' up' : 'No runners up');
-      set('crfw-meta', typeof d.count==='number' ? d.count+' managed' : ' ');
-    };
-    // Don't leave stale-but-confident tiles up on a dropped stream — the plugin's other
-    // panels surface "lost connection" rather than freezing; match that discipline here.
-    es.onerror=function(){ markDown('Disconnected — reconnecting…'); };
-  }
-  // Staleness watchdog: even if the socket stays nominally open, flag it when no push has
-  // landed in ~3x the publisher interval (8s), so a wedged publisher can't show old data.
-  setInterval(function(){ if(Date.now()-last > 24000) markDown('No recent update — reconnecting…'); }, 6000);
-  connect();
+(() => {
+  const state = document.getElementById('crfw-state');
+  const labels = [1, 2, 3].map(i => document.getElementById('crfw-label-' + i));
+  const values = [1, 2, 3].map(i => document.getElementById('crfw-value-' + i));
+  const setText = (node, text) => {
+    const value = String(text ?? '–');
+    if (node.textContent !== value) node.textContent = value;
+  };
+  const setState = (text, tone = '') => {
+    setText(state, text);
+    state.dataset.tone = tone;
+  };
+  const markDown = message => {
+    setState(message);
+    values.forEach(node => setText(node, null));
+  };
+  let last = Date.now();
+  const stream = new EventSource('/sub/ci_runner_farm');
+  stream.onmessage = event => {
+    let data;
+    try { data = JSON.parse(event.data); } catch { return; }
+    last = Date.now();
+    if (!data || data.ok === false) { markDown('Backend unavailable'); return; }
+    const jit = data.mode === 'jit';
+    const names = jit ? ['Allocated', 'Queued', 'Allocation'] : ['Runners up', 'Busy', 'Idle'];
+    const counts = jit ? [data.allocated + ' / ' + data.capacity, data.queued, 'Dynamic JIT']
+      : [data.up, data.busy, data.idle];
+    labels.forEach((node, i) => setText(node, names[i]));
+    values.forEach((node, i) => setText(node, counts[i]));
+    if (jit && data.state === 'draining') setState('Draining', 'drain');
+    else if (jit && data.state === 'started') setState('Scheduler online', 'online');
+    else if (jit) setState('Scheduler stopped');
+    else if (data.up > 0) setState('Fleet online', 'online');
+    else setState('No runners online');
+  };
+  stream.onerror = () => markDown('Disconnected · reconnecting…');
+  setInterval(() => {
+    if (Date.now() - last > 24000) markDown('No recent update');
+  }, 6000);
 })();
 </script>

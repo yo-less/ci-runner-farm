@@ -23,5 +23,6 @@ $crfHeaderVersion = substr(hash('sha256', implode('', array_map(
 <?php endif; ?>
 <script src="/plugins/ci-runner-farm/assets/arcon-header.js?v=<?= $crfHeaderVersion ?>"
   data-version="<?= $crfHeaderVersion ?>"
+  data-color-scheme="<?= crf_color_scheme() ?>"
   data-destination="<?= htmlspecialchars($crfHeaderBranding['destination'], ENT_QUOTES) ?>"
   data-custom-logo="<?= htmlspecialchars($crfHeaderBranding['customLogo'] ?? '', ENT_QUOTES) ?>" defer></script>

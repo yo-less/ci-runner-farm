@@ -43,18 +43,34 @@
 
 /* Preserve Unraid's load thresholds. It writes these three colors inline. */
 :root span.load[style*="color: rgb(79, 138, 16)"],
+:root .tile-system-memory-charts .pie > span[style*="color: rgb(79, 138, 16)"],
+:root :is(#docker_view, #vm_view) .green-text,
+:root .op-tray .op-task.op-done .green-text,
 :root #footer :is(.green, .green-text) {
   color: var(--arcon-healthy) !important;
 }
 
 :root span.load[style*="color: rgb(230, 138, 0)"],
+:root .tile-system-memory-charts .pie > span[style*="color: rgb(230, 138, 0)"],
+:root :is(#docker_view, #vm_view) .orange-text,
 :root #footer :is(.orange, .orange-text) {
   color: var(--arcon-warning) !important;
 }
 
 :root span.load[style*="color: rgb(240, 0, 12)"],
+:root .tile-system-memory-charts .pie > span[style*="color: rgb(240, 0, 12)"],
+:root :is(#docker_view, #vm_view) .red-text,
 :root #footer :is(.red, .red-text) {
   color: var(--arcon-alert) !important;
+}
+
+:root :is(.back_to_top, .move_to_end) {
+  color: var(--arcon-link);
+}
+
+:root .op-tray .op-task.op-done {
+  border-left-color: var(--arcon-healthy);
+  --green-800: var(--arcon-healthy);
 }
 
 :root .nav-item:is(:focus, :hover, .active)::after,

@@ -5016,6 +5016,14 @@ cmd_status_json() {
 # counts anyway. One batched inspect + the shared usage cache; triggers the same
 # background refresh as status-json so busy/idle stay fresh when only the tile is open.
 cmd_dashboard_json() {
+  if [ "$GITHUB_ALLOCATION" = jit ]; then
+    jit_status_json | jq -c --argjson capacity "$RUNNER_COUNT" '{
+      mode: "jit", state, capacity: $capacity,
+      allocated: (if .state == "stopped" then 0 else .active // 0 end),
+      queued: (if .state == "started" and (.queued // -1) >= 0 then .queued else null end)
+    }'
+    return
+  fi
   local names up=0 busy=0 idle=0 c st ph usage uage nowu inspraw rthresh
   names="$(managed_names)"
   nowu=$(date +%s); uage=999

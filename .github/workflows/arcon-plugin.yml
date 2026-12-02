@@ -30,10 +30,13 @@ jobs:
           bash tests/github-jit.sh
           node tests/fleet-jit-ui.cjs
           node tests/arcon-header.cjs
+          node tests/arcon-dashboard.cjs
           bash tests/config-parity.sh
           bash tests/runner-registration.sh
           bash tests/github-rate-budget.sh
           bash tests/autoscale-queue.sh
+          bash -n src/usr/local/emhttp/plugins/ci-runner-farm/include/runner-farm.sh
+          bash -n src/usr/local/emhttp/plugins/ci-runner-farm/nchan/ci_runner_farm
           for script in src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit*.sh; do
             bash -n "$script"
           done

@@ -4,6 +4,12 @@
 
   const logos = '/plugins/ci-runner-farm/assets/arcon-fold-';
   const config = document.currentScript?.dataset;
+  // DashStats uses one palette for both the live RAM gradient and its legend.
+  const memoryColors = globalThis.colors;
+  if (config?.colorScheme === 'arcon' && document.getElementById('sys0') &&
+      Array.isArray(memoryColors) && memoryColors.slice(2, 5).join(',') === '#d77e0d,#d4ac0d,#cd5c5c') {
+    memoryColors.splice(2, 3, '#4e9cf4', '#38c4d9', '#a979ec');
+  }
   const logoSuffix = config?.version ? '.svg?v=' + encodeURIComponent(config.version) : '.svg';
   let destination = config?.destination || '/Compose';
   let customLogo = config?.customLogo || '';

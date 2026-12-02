@@ -45,10 +45,11 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   }
   #displaybox.crf-shell>.tabs .tabs-container{display:flex;flex-direction:column;align-items:stretch;gap:6px;overflow:visible}
   #displaybox.crf-shell>.tabs [role="tab"]{
-    display:flex;align-items:center;text-align:start;width:100%;min-height:40px;
-    padding:8px 10px;margin:0;border:1px solid transparent;border-radius:6px;
+    display:flex;align-items:center;justify-content:flex-start!important;gap:10px;text-align:start!important;width:100%;min-height:40px;box-sizing:border-box;
+    padding:8px 14px;margin:0;border:1px solid transparent;border-radius:6px;
     background:transparent;color:var(--alt-text-color);font:inherit;letter-spacing:normal;text-transform:none;
   }
+  #displaybox.crf-shell>.tabs [role="tab"] > :is(i,svg){width:1.2em;flex:0 0 1.2em;text-align:center;margin:0}
   #displaybox.crf-shell>.tabs [role="tab"][aria-selected="true"]{
     color:var(--text-color);border-color:#545192;background:#282746;
   }

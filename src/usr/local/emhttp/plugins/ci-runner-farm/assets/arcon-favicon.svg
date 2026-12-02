@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="521 187.5 320 320" role="img" aria-labelledby="title desc">
+  <title id="title">ARCON Origami A</title>
+  <desc id="desc">Original cyan, blue and violet A with precisely joined origami facets.</desc>
+  <path d="M536 452 L652 243 H710 L826 452 H760 L733 406 H628 L601 452 Z M681 304 L646 370 H719 Z" fill="#2a69f7" fill-rule="evenodd"/>
+  <path id="cyan" d="M536 452 L652 243 L710 243 L681 284 L591 401 Z" fill="#05c6e0"/>
+  <path id="blue-upper" d="M591 401 L681 284 L710 243 L681 304 L646 370 Z" fill="#2a69f7"/>
+  <path id="blue-right" d="M710 243 L826 452 L719 370 L681 304 Z" fill="#194bd6"/>
+  <path id="violet-crossbar" d="M646 370 L719 370 L826 452 L733 406 L628 406 Z" fill="#a63af2"/>
+  <path id="violet-left" d="M536 452 L591 401 L646 370 L628 406 L601 452 Z" fill="#7b2cce"/>
+  <path id="blue-foot" d="M733 406 L826 452 L760 452 Z" fill="#2a69f7"/>
+</svg>

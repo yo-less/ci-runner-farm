@@ -36,6 +36,7 @@ const boot = fixture();
 const mounted = fixture();
 const component = {shadowRoot: null};
 let upgraded, themeChanged, brandingChanged;
+const favicon = {href: '/favicon.ico', setAttribute(name,value){this[name]=value;}};
 boot.root.querySelector = selector => {
   if (selector === 'unraid-header') return component;
   return boot.link.href === 'https://unraid.net' ? boot.link : null;
@@ -43,6 +44,7 @@ boot.root.querySelector = selector => {
 vm.runInNewContext(source, {
   document: {
     getElementById: () => boot.root,
+    head: {querySelectorAll: selector => {assert.equal(selector,'link[rel~="icon"]'); return [favicon];}},
     currentScript: {dataset: {version: 'test-version'}},
     addEventListener(_type, callback) { brandingChanged = callback; }
   },
@@ -59,6 +61,9 @@ vm.runInNewContext(source, {
   MutationObserver: class { observe() {} },
   customElements: {whenDefined: () => ({then(callback) { upgraded = callback; }})}
 });
+assert.equal(favicon.href, '/plugins/ci-runner-farm/assets/arcon-favicon.svg?v=test-version');
+assert.equal(favicon.type, 'image/svg+xml');
+assert.equal(favicon.sizes, 'any');
 assert.equal(boot.link.href, '/Compose');
 assert.equal(boot.image().src, '/plugins/ci-runner-farm/assets/arcon-fold-light.svg?v=test-version');
 assert.match(boot.image().style.cssText, /width:184px/);

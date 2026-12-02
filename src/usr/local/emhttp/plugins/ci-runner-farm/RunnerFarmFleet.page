@@ -13,19 +13,22 @@ Tag="server"
 <div class="crf-fleet-layout">
 <div class="crf-fleet-main">
 <header class="crf-fleet-title">
-  <h1>Runner fleet</h1>
-  <div class="crf-toolbar" id="crf-fleet-toolbar">
+  <h1 id="crf-fleet-title">Runner fleet</h1>
+  <div class="crf-toolbar" id="crf-fleet-toolbar" style="display:none">
     <button class="crf-control crf-control-primary" type="button" id="crf-fleet-start" onclick="crfAction('start')">Start</button>
     <button class="crf-control" type="button" onclick="crfAction('stop')">Stop fleet</button>
     <button class="crf-control" type="button" onclick="crfAction('restart')">Restart</button>
-    <button class="crf-control" type="button" onclick="crfAction('validate')">Validate (no token)</button>
+    <button class="crf-control" type="button" id="crf-fleet-validate" onclick="crfAction('validate')">Validate</button>
     <span class="crf-scale" id="crf-static-scale" style="display:none">Scale to <input type="number" id="crf-n" min="0" max="20" value="4">
     <button class="crf-control" type="button" onclick="crfScale()">Scale</button></span>
   </div>
 </header>
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
-<div id="crf-fleet-loading" class="crf-banner crf-muted" role="status">Loading fleet status…</div>
+<div id="crf-fleet-loading" class="crf-fleet-loading crf-muted" role="status" aria-live="polite">
+  <span class="crf-fleet-spinner" aria-hidden="true"></span>
+  <span id="crf-fleet-loading-message">Loading fleet status…</span>
+</div>
 <div id="crf-jit" class="crf-banner crf-jit-status" style="display:none" role="status"></div>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
 
@@ -56,7 +59,7 @@ Tag="server"
   <div id="crf-bays-body"><div class="crf-bay"><span></span><span class="crf-muted">loading...</span><span></span><span></span><span></span><span></span><span></span></div></div>
 </div>
 
-<div class="crf-runstats" id="crf-runstats">
+<div class="crf-runstats" id="crf-runstats" style="display:none">
   <span class="crf-rs-title">Recent runs</span>
   <span class="crf-rs-seg"><b class="crf-c-ok" id="crf-rs-ok">&ndash;</b> passed</span>
   <span class="crf-rs-seg"><b id="crf-rs-fail" style="color:var(--crf-err)">&ndash;</b> failed</span>
@@ -71,7 +74,7 @@ Tag="server"
 </div>
 </div>
 
-<aside class="crf-fleet-activity" aria-label="Fleet activity">
+<aside class="crf-fleet-activity" id="crf-fleet-activity" style="display:none" aria-label="Fleet activity">
 <div class="crf-console">
   <div class="crf-console-head">
     <h2>Activity</h2>
@@ -81,7 +84,7 @@ Tag="server"
     <time id="crf-log-poll-time"></time><span>Latest scheduler update</span>
   </div>
   <p id="crf-log-legacy" class="crf-muted crf-log-legacy" style="display:none">Older entries were recorded without timestamps.</p>
-  <div id="crf-log" class="crf-console-body"><span class="crf-muted">Waiting for fleet activity…</span></div>
+  <div id="crf-log" class="crf-console-body"><span class="crf-muted">Loading activity…</span></div>
 </div>
 <details id="crf-jit-action-log" style="display:none">
   <summary>Last fleet action <time id="crf-jit-action-time" class="crf-muted"></time></summary>
@@ -103,6 +106,11 @@ Tag="server"
   .crf-fleet-title h1,#crf-jit-title,.crf-fleet-activity h2{font-family:Georgia,serif;color:#f4f6f5;letter-spacing:-.02em}
   .crf-fleet-title h1{font-size:clamp(28px,3vw,44px);margin:0}
   .crf-fleet-title .crf-toolbar{margin:0;padding:0;border:0;background:none}
+  .crf-fleet-loading{display:flex;align-items:center;justify-content:center;gap:12px;min-height:180px;padding:24px;text-align:center;font-size:13px}
+  .crf-fleet-spinner{display:inline-block;width:25px;height:25px;flex:0 0 25px;box-sizing:border-box;border:2px solid var(--crf-edge);border-top-color:var(--crf-info);border-radius:50%;animation:crf-fleet-spin .8s linear infinite}
+  .crf-fleet-loading[data-error="true"] .crf-fleet-spinner{display:none}
+  @keyframes crf-fleet-spin{to{transform:rotate(360deg)}}
+  @media(prefers-reduced-motion:reduce){.crf-fleet-spinner{animation:none;border-color:var(--crf-info) var(--crf-edge) var(--crf-edge)}}
   #crf-jit-title,.crf-fleet-activity h2{font-size:23px;margin:0}
   #crf-jit-title{margin:8px 0 12px}
   #crf-jit-execution{margin-bottom:20px}
@@ -207,7 +215,7 @@ Tag="server"
    backgrounded browser tab; offsetParent covers the inactive dynamix sub-tab
    (all tabs share one document, so document.hidden stays false on Settings/Image
    while Fleet's pollers would otherwise keep hitting docker on the NAS). */
-function crfFleetActive(){ const toolbar=document.getElementById('crf-fleet-toolbar'); return !document.hidden && !!toolbar && toolbar.offsetParent!==null; }
+function crfFleetActive(){ const title=document.getElementById('crf-fleet-title'); return !document.hidden && !!title && title.offsetParent!==null; }
 let crfUserLog=false;
 function crfLog(o){
   const html=crfColorize(o.log||JSON.stringify(o));
@@ -228,16 +236,21 @@ function crfLog(o){
 /* Until the user triggers an action, the Fleet log shows live farm activity
    (autoscale daemon log) instead of sitting on a placeholder. */
 function crfFarmLog(){
-  if((crfUserLog&&window.CRF_LAST?.github_allocation!=='jit')||!crfFleetActive()) return;
+  if(!window.__crfStatusReady||(crfUserLog&&window.CRF_LAST?.github_allocation!=='jit')||!crfFleetActive()) return;
   crfPost({action:'farm-log'}).then(d=>{
-    if((crfUserLog&&!d.history)||!d.log) return;
+    if(crfUserLog&&!d.history) return;
     const el=document.getElementById('crf-log');
+    if(!d.log){ if(!el.dataset.loaded) el.textContent='No activity recorded yet.'; return; }
+    el.dataset.loaded='true';
     el.classList.toggle('crf-log-timeline',!!d.history);
     document.getElementById('crf-log-legacy').style.display=d.history&&d.legacy?'':'none';
     const follow=el.scrollHeight-el.scrollTop-el.clientHeight<24;
     const html=crfColorize(d.log,d.history);
     if(el.innerHTML!==html){ el.innerHTML=html; if(follow) el.scrollTop=el.scrollHeight; }
-  }).catch(()=>{});
+  }).catch(()=>{
+    const el=document.getElementById('crf-log');
+    if(!el.dataset.loaded) el.textContent='Activity unavailable — retrying…';
+  });
 }
 crfFarmLog(); setInterval(crfFarmLog,10000);
 /* Lightweight theme-following toast for action feedback. */
@@ -483,11 +496,22 @@ function crfRefresh(){
   // outstanding, so a slow backend can't spiral into overlapping polls.
   if(!crfFleetActive() || window.__crfBusyStatus) return;
   window.__crfBusyStatus=true;
+  const loading=document.getElementById('crf-fleet-loading');
+  const message=document.getElementById('crf-fleet-loading-message');
+  if(!window.__crfStatusReady){
+    loading.dataset.error='false';
+    message.textContent='Loading fleet status…';
+  }
   const request=new AbortController();
   const timeout=setTimeout(()=>request.abort(),15000);
   crfPost({action:'status-json'},request.signal).then(d=>{
+    // Do not mistake an incomplete backend response for a successful status.
+    if(!d||typeof d!=='object'||d.ok===false||
+        (d.github_allocation==='jit' ? !d.jit||!['started','stopped','draining'].includes(d.jit.state) : !Array.isArray(d.runners))){
+      throw new Error('incomplete fleet status');
+    }
     window.CRF_LAST=d;
-    document.getElementById('crf-fleet-loading').style.display='none';
+    document.getElementById('crf-fleet-validate').textContent=d.token===false?'Validate (no token)':'Validate';
     const jit=document.getElementById('crf-jit');
     const dynamic=d.github_allocation==='jit';
     jit.dataset.layout=dynamic?'jit':'static';
@@ -597,20 +621,40 @@ function crfRefresh(){
       '</div>';
     }).join('');
     crfDrawerMount();
+  }).then(()=>{
+    const first=!window.__crfStatusReady;
+    window.__crfStatusReady=true;
+    loading.style.display='none';
+    document.getElementById('crf-fleet-toolbar').style.display='';
+    document.getElementById('crf-fleet-activity').style.display='';
+    // Do not start advisory requests until the primary status has rendered.
+    if(first){
+      crfFarmLog();
+      crfStats();
+      crfQueued();
+      crfCacheUsage();
+    }
   }).catch(e=>{
     // A rejected status poll (network down, or a 403 from a CSRF token that expired
     // on a reboot/array restart) must NOT look like an empty fleet — surface it in
     // the warning banner and keep the last-rendered bays in place. Cleared by the
     // next successful poll (the d.warning handling above overwrites/hides it).
-    const warn=document.getElementById('crf-warn');
-    if(warn){ warn.textContent='⚠ '+(String((e&&e.message)||'').indexOf('session expired')>=0?'Session expired — reload the page to reconnect.':'Lost connection to the server — retrying…'); warn.style.display='block'; }
+    const expired=String((e&&e.message)||'').includes('session expired');
+    const detail=expired?'Session expired — reload the page to reconnect.':'Could not load fleet status — retrying…';
+    if(!window.__crfStatusReady){
+      loading.dataset.error='true';
+      message.textContent=detail;
+    }else{
+      const warn=document.getElementById('crf-warn');
+      if(warn){warn.textContent='⚠ '+detail;warn.style.display='block';}
+    }
     console.error('ci-runner-farm status:',e);
   }).finally(()=>{ clearTimeout(timeout); window.__crfBusyStatus=false; });
 }
 crfRefresh(); setInterval(crfRefresh,5000);
 setInterval(()=>{ if(crfFleetActive()) crfUpdateJitTimers(); },1000);
 function crfQueued(){
-  if(!crfFleetActive()||window.CRF_LAST?.github_allocation==='jit') return;
+  if(!window.__crfStatusReady||!crfFleetActive()||window.CRF_LAST?.github_allocation==='jit') return;
   crfPost({action:'queued-json'}).then(d=>{
     const el=document.getElementById('crf-s-q'); if(!el) return;
     const label=document.getElementById('crf-s-q-label');
@@ -623,7 +667,7 @@ function crfQueued(){
 crfQueued(); setInterval(crfQueued,30000);
 function crfBytes(b){ if(typeof b!=='number'||b<0) return '\u2013'; const u=['B','K','M','G','T']; let i=0,v=b; while(v>=1024&&i<u.length-1){v/=1024;i++;} return (i===0?v:(v>=10?Math.round(v):v.toFixed(1)))+u[i]; }
 function crfCacheUsage(){
-  if(!crfFleetActive()) return;
+  if(!window.__crfStatusReady||!crfFleetActive()||window.CRF_LAST?.github_allocation==='jit') return;
   crfPost({action:'cache-usage'}).then(d=>{
     window.CRF_CACHE=d;
     const el=document.getElementById('crf-s-cache'); if(el) el.textContent=crfBytes(d.total);
@@ -632,14 +676,17 @@ function crfCacheUsage(){
 }
 crfCacheUsage(); setInterval(crfCacheUsage,30000);
 function crfStats(){
-  if(!crfFleetActive()) return;
+  if(!window.__crfStatusReady||!crfFleetActive()) return;
   crfPost({action:'stats-json'}).then(d=>{
     const put=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v;};
     const dash='\u2013';
-    if(!(typeof d.total==='number'&&d.total>=0)){  // no token / API down — signal, don't show a confident 0
-      put('crf-rs-ok',dash); put('crf-rs-fail',dash); put('crf-rs-cancel',dash); put('crf-rs-rate',dash);
-      put('crf-rs-total',dash+' total across configured projects'); return;
+    const bar=document.getElementById('crf-runstats');
+    if(!(typeof d.total==='number'&&d.total>=0)){
+      // Advisory statistics must not expose an empty placeholder on first paint.
+      // Keep any previously rendered snapshot visible if this refresh fails.
+      return;
     }
+    bar.style.display='';
     const settled=(d.ok||0)+(d.fail||0)+(d.cancel||0);
     put('crf-rs-ok',d.ok??dash); put('crf-rs-fail',d.fail??dash); put('crf-rs-cancel',d.cancel??dash);
     put('crf-rs-rate', settled>0 ? Math.round(100*(d.ok||0)/settled)+'%' : dash);

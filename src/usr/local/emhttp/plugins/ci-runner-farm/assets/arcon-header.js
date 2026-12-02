@@ -4,6 +4,24 @@
 
   const logos = '/plugins/ci-runner-farm/assets/arcon-fold-';
   const config = document.currentScript?.dataset;
+  // Preserve existing icon element IDs and media attributes, but replace the
+  // stock browser-tab artwork. If none exists, add a standard SVG icon link.
+  if (document.head) {
+    const iconUrl = '/plugins/ci-runner-farm/assets/arcon-favicon.svg' +
+      (config?.version ? '?v=' + encodeURIComponent(config.version) : '');
+    const icons = Array.from(document.head.querySelectorAll('link[rel~="icon"]'));
+    if (!icons.length) {
+      const icon = document.createElement('link');
+      icon.rel = 'icon';
+      document.head.appendChild(icon);
+      icons.push(icon);
+    }
+    for (const icon of icons) {
+      icon.href = iconUrl;
+      icon.type = 'image/svg+xml';
+      icon.setAttribute('sizes', 'any');
+    }
+  }
   // DashStats uses one palette for both the live RAM gradient and its legend.
   const memoryColors = globalThis.colors;
   if (config?.colorScheme === 'arcon' && document.getElementById('sys0') &&

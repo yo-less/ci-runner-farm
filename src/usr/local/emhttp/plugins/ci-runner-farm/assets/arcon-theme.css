@@ -109,3 +109,58 @@
 :root .autoUpdatePlugin:has(.unRaidAutoButton) {
   background-color: var(--arcon-accent);
 }
+
+/* Compose Manager's legacy table: target its distinctive stack editor, not
+   the generic WebGUI table or input buttons elsewhere. */
+:root {
+  --arcon-compose-up: #365da6;
+  --arcon-compose-down: var(--arcon-accent);
+  --arcon-compose-update: #08748b;
+}
+:root table:has(.ca_nameEdit) :is(input.up-button,input[id^="up-"],.combo-btn-group:has(> input[id^="up-"]) .combo-btn-group-right) {
+  --arcon-compose-command: var(--arcon-compose-up);
+}
+:root table:has(.ca_nameEdit) :is(input.down-button,input[id^="down-"],.combo-btn-group:has(> input[id^="down-"]) .combo-btn-group-right) {
+  --arcon-compose-command: var(--arcon-compose-down);
+}
+:root table:has(.ca_nameEdit) :is(input.update-button,input[id^="update-"],.combo-btn-group:has(> input[id^="update-"]) .combo-btn-group-right) {
+  --arcon-compose-command: var(--arcon-compose-update);
+}
+:root table:has(.ca_nameEdit) :is(input.up-button,input.down-button,input.update-button,input[id^="up-"],input[id^="down-"],input[id^="update-"],.combo-btn-group .combo-btn-group-right) {
+  background: var(--arcon-compose-command,var(--arcon-accent)) !important;
+  border-color: var(--arcon-compose-command,var(--arcon-accent)) !important;
+  color: #fff !important;
+}
+:root table:has(.ca_nameEdit) :is(input.up-button,input.down-button,input.update-button,input[id^="up-"],input[id^="down-"],input[id^="update-"],.combo-btn-group .combo-btn-group-right):hover:not(:disabled) {
+  background: color-mix(in srgb,var(--arcon-compose-command,var(--arcon-accent)) 88%,#000) !important;
+}
+:root table:has(.ca_nameEdit) :is(.ca_nameEdit,td:has(.ca_nameEdit) font > b > span) {
+  color: var(--arcon-link) !important;
+}
+:root table:has(.ca_nameEdit) .green-text { color: var(--arcon-healthy) !important; }
+:root table:has(.ca_nameEdit) .orange-text,
+:root table:has(.ca_nameEdit) .stopped.red-text { color: var(--arcon-warning) !important; }
+:root table:has(.ca_nameEdit) .red-text:not(.stopped) { color: var(--arcon-alert) !important; }
+
+/* Connect's notification sheet is teleported into the light-DOM modal
+   container. Scope the primary token and empty check to this sheet, including
+   the Reka tab ID fallback for translated notification labels. */
+:root [role="dialog"]:has([role="tablist"][aria-label="Filter notifications by status"],[role="tab"][aria-controls$="-unread"]) {
+  --color-primary: var(--arcon-accent);
+  --color-primary-foreground: #fff;
+  --color-primary-500: var(--arcon-accent);
+  --color-primary-600: var(--arcon-hover);
+  --color-primary-700: var(--arcon-hover);
+  --color-green-600: var(--arcon-healthy);
+  --color-orange: var(--arcon-warning);
+  --color-orange-dark: var(--arcon-hover);
+  --color-unraid-green: var(--arcon-healthy);
+  --color-unraid-red: var(--arcon-alert);
+}
+:root [role="dialog"]:has([role="tablist"][aria-label="Filter notifications by status"],[role="tab"][aria-controls$="-unread"]) [role="tab"][data-state="active"] {
+  background-color: var(--arcon-accent) !important;
+  color: #fff !important;
+}
+:root [role="dialog"]:has([role="tablist"][aria-label="Filter notifications by status"],[role="tab"][aria-controls$="-unread"]) .text-green-600 {
+  color: var(--arcon-healthy) !important;
+}

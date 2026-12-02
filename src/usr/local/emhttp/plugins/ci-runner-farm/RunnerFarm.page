@@ -1,7 +1,9 @@
-Menu="Utilities"
+Menu="Utilities Tasks:62"
+Name="Runners"
 Title="CI Runner Farm"
 Icon="icon-docker"
 Tag="server"
+Code="f0ae"
 Type="xmenu"
 Tabs="true"
 ---

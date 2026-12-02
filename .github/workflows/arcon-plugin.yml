@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - 'v*-arcon.*'
+    branches:
+      - 'arcon/jit-v3.11.1'
+    paths:
+      - 'ARCON_RELEASE'
 
 permissions:
   contents: read
@@ -12,6 +16,8 @@ jobs:
   package:
     if: github.repository == 'yo-less/ci-runner-farm'
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.package.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -21,12 +27,18 @@ jobs:
           go-version: '1.26.11'
           cache-dependency-path: go.sum
       - name: Test and package
+        id: package
         env:
           REPO: ${{ github.repository }}
           PLUGIN_AUTHOR: yo-less
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-arcon\.[1-9][0-9]*$ ]]
+          release_tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            release_tag="$(cat ARCON_RELEASE)"
+          fi
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-arcon\.[1-9][0-9]*$ ]]
+          printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
           bash tests/github-jit.sh
           node tests/fleet-jit-ui.cjs
           node tests/arcon-header.cjs
@@ -45,15 +57,15 @@ jobs:
           done
 
           export DATE="$(git show -s --format=%ct HEAD | date -u -f <(sed 's/^/@/') +%Y.%m.%d.%H%M)"
-          INTERNAL_VERSION="${GITHUB_REF_NAME#v}" BUILD_NUMBER=0 bash build-plg.sh
+          INTERNAL_VERSION="${release_tag#v}" BUILD_NUMBER=0 bash build-plg.sh
           python3 -c 'import xml.etree.ElementTree as ET; ET.parse("ci-runner-farm.plg")'
           entity() { sed -n "s/^<!ENTITY $1[[:space:]]*\"\([^\"]*\)\">$/\1/p" ci-runner-farm.plg; }
           package="$(entity packageName)"
           [[ "$package" =~ ^ci-runner-farm-[0-9A-Za-z.-]+\.tgz$ ]]
-          test "$(entity releaseTag)" = "$GITHUB_REF_NAME"
+          test "$(entity releaseTag)" = "$release_tag"
           test "$(entity author)" = "$PLUGIN_AUTHOR"
           test "$(entity pluginURL)" = "https://github.com/$REPO/releases/latest/download/ci-runner-farm.plg"
-          test "$(entity packageURL)" = "https://github.com/$REPO/releases/download/$GITHUB_REF_NAME/$package"
+          test "$(entity packageURL)" = "https://github.com/$REPO/releases/download/$release_tag/$package"
           test "$(entity packageMD5)" = "$(md5sum ci-runner-farm.tgz | cut -d' ' -f1)"
           tar -tzf ci-runner-farm.tgz > package-files.txt
           grep -Fx './include/github-jit.sh' package-files.txt
@@ -83,18 +95,27 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.package.outputs.release_tag }}
     steps:
       - name: Publish and verify public downloads
         run: |
           set -euo pipefail
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name arcon-install-assets --dir release-assets
-          gh release create "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --latest --title "Arcon CI Runner Farm $GITHUB_REF_NAME" \
+          # Branch-triggered releases tag the exact tested commit.
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$GITHUB_SHA" >/dev/null
+            fi
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          fi
+          gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "Arcon CI Runner Farm $RELEASE_TAG" \
             --notes "Based on Unraid CI Runner Farm 3.11.1. Static allocation remains the default. Dynamic GitHub JIT allocation is opt-in. The release includes the Unraid plugin descriptor and its matching package."
           for asset in release-assets/*; do
             curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
-              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/${asset##*/}" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/${asset##*/}" \
               --output downloaded
             cmp "$asset" downloaded
           done

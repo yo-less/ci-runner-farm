@@ -78,12 +78,33 @@ jit_label_set() {
 }
 
 jit_list_jobs() {
-  local repo="$1" labels="$2" status runs ids id jobs
-  # A running workflow can have queued matrix jobs and newly unblocked jobs.
+  local repo="$1" labels="$2" status runs ids id jobs recent all_runs
+  # GitHub can omit active runs from a status-filtered listing. Always inspect
+  # the latest unfiltered page as well, selecting active statuses locally.
+  # Keep paginated filtered queries for older queued and in-progress runs.
+  recent="$(gh_api GET "/repos/$repo/actions/runs?per_page=100")" || return 1
+  [ -n "$recent" ] || return 1
+  all_runs="$(jq -c '
+    if (.workflow_runs | type) != "array" then error("Invalid workflow list")
+    else {workflow_runs: [.workflow_runs[] |
+      select(.status == "queued" or .status == "in_progress" or
+             .status == "waiting" or .status == "requested" or .status == "pending")]} end
+  ' <<< "$recent")" || return 1
+  [ -n "$all_runs" ] || return 1
   for status in queued in_progress; do
     runs="$(gh_api_pages "/repos/$repo/actions/runs?status=$status&per_page=100" workflow_runs)" || return 1
-    ids="$(jq -rs 'map(.workflow_runs[]) | unique_by(.id) | .[].id' <<< "$runs")" || return 1
-    for id in $ids; do
+    [ -n "$runs" ] || return 1
+    all_runs+=$'\n'"$runs"
+  done
+  # A run can appear in both filtered queries and the unfiltered page.
+  ids="$(jq -rs '
+    if any(.[]; (.workflow_runs | type) != "array") then error("Invalid workflow list")
+    else map(.workflow_runs[]) |
+      if any(.[]; (.id | type) != "number") then error("Invalid workflow ID")
+      else unique_by(.id) | .[].id end
+    end
+  ' <<< "$all_runs")" || return 1
+  for id in $ids; do
       jobs="$(gh_api_pages "/repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" jobs)" || return 1
       jq -cs --argjson labels "$labels" '
         ($labels | map(ascii_downcase)) as $have |
@@ -96,7 +117,6 @@ jit_list_jobs() {
           {id, status, runner_name, job: .name, job_started: .started_at,
             step: ([.steps[]? | select(.status == "in_progress") | .name][0] // null)}
         else empty end' <<< "$jobs" || return 1
-    done
   done
 }
 

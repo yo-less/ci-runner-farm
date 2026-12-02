@@ -11,10 +11,22 @@ mkdir -p "$JIT_STATE"
 RUNNER_LABELS="ArCon, arcon, build"
 GH_REPOS="owner/alpha owner/beta"
 
+gh_api() {
+  [ "$1" = GET ] || return 1
+  case "$2" in
+    */actions/runs\?per_page=100)
+      case "${MOCK_RECENT:-normal}" in
+        normal) printf '%s\n' '{"workflow_runs":[{"id":11,"status":"queued"},{"id":22,"status":"in_progress"},{"id":99,"status":"completed"}]}' ;;
+        malformed) printf '%s\n' '{"workflow_runs":null}' ;;
+        failed) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
 gh_api_pages() {
   case "$1" in
-    *status=queued*) printf '%s\n' '{"workflow_runs":[{"id":11}]}' ;;
-    *status=in_progress*) printf '%s\n' '{"workflow_runs":[{"id":11},{"id":22}]}' ;;
+    *status=queued*) if [ "${MOCK_FILTER_EMPTY:-0}" = 1 ]; then printf '%s\n' '{"workflow_runs":[]}'; else printf '%s\n' '{"workflow_runs":[{"id":11}]}'; fi ;;
+    *status=in_progress*) if [ "${MOCK_FILTER_EMPTY:-0}" = 1 ]; then printf '%s\n' '{"workflow_runs":[]}'; else printf '%s\n' '{"workflow_runs":[{"id":11},{"id":22}]}'; fi ;;
     */11/jobs*) printf '%s\n' '{"jobs":[{"id":41,"status":"queued","labels":["X64","Self-Hosted","ARCON"],"created_at":"2026-04-01"},{"id":42,"status":"queued","labels":["ubuntu-latest"]},{"id":43,"status":"queued","labels":["self-hosted","gpu"]},{"id":44,"status":"in_progress","runner_name":"alpha-1","name":"Build image","started_at":"2026-04-01T10:00:00Z","steps":[{"name":"Checkout","status":"completed"},{"name":"Build layers","status":"in_progress"}]}]}' ;;
     */22/jobs*) printf '%s\n' '{"jobs":[{"id":45,"status":"queued","labels":["self-hosted","build"],"created_at":"2026-04-02"}]}' ;;
     *) return 1 ;;
@@ -22,7 +34,12 @@ gh_api_pages() {
 }
 labels="$(jit_label_set)"
 [ "$(jq length <<< "$labels")" = 5 ]
-[ "$(jit_list_jobs owner/alpha "$labels" | jq -sc 'map(select(.status == "queued") | .id) | unique')" = '[41,45]' ]
+[ "$(jit_list_jobs owner/alpha "$labels" | jq -sc 'map(select(.status == "queued") | .id) | sort')" = '[41,45]' ]
+# Regression: filtered API requests incorrectly return no runs, while the
+# unfiltered response still contains the queued/running workflows.
+[ "$(MOCK_FILTER_EMPTY=1 jit_list_jobs owner/alpha "$labels" | jq -sc 'map(select(.status == "queued") | .id) | sort')" = '[41,45]' ]
+if MOCK_RECENT=malformed jit_list_jobs owner/alpha "$labels" >/dev/null 2>&1; then exit 1; fi
+if MOCK_RECENT=failed jit_list_jobs owner/alpha "$labels" >/dev/null 2>&1; then exit 1; fi
 declare -A JIT_IDLE=([owner/alpha]=2)
 JIT_WORKERS='[{"repository":"owner/alpha","name":"alpha-1","phase":"Running job"},{"repository":"owner/beta","name":"alpha-1","phase":"Waiting for a job"}]'
 jit_candidate "$labels"

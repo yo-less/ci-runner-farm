@@ -86,4 +86,13 @@ docker() { [ "$1" = ps ]; }
 touch "$JIT_STATE/drain"
 jit_tick
 jq -e '.active == 0 and .reason == "Stopped. Drain complete." and .workers == []' "$JIT_STATUS" >/dev/null
+jit_status_json | jq -e '.state == "stopped" and .active == 0' >/dev/null
+(
+  flock -n 6
+  jit_status_json | jq -e '.state == "draining"' >/dev/null
+  rm "$JIT_STATE/drain"
+  jit_diagnostic "Checking GitHub for queued jobs"
+  jit_status_json | jq -e '.state == "started" and .active == 0 and .queued == -1' >/dev/null
+) 6>"$JIT_LOCK"
+jit_status_json | jq -e '.state == "stopped"' >/dev/null
 printf '%s\n' 'github-jit: naming, routing, fairness, admission, drain and reconciliation passed'

@@ -4999,7 +4999,10 @@ cmd_status_json() {
     done < <(pool_records)
     pools="${pjson}]"
   fi
-  local recommendations; recommendations="$(cmd_recommendations_json 2>/dev/null)"
+  local recommendations=null
+  if [ "$GITHUB_ALLOCATION" != jit ]; then
+    recommendations="$(cmd_recommendations_json 2>/dev/null)"
+  fi
   [ -n "$recommendations" ] || recommendations='{"version":1,"source":"live-heuristic","confidence":"low","queue":{"count":-1,"age":999999},"usage_age":999999,"history":{"keys":0,"samples":0,"last_completed":0,"retention_days":90},"summary":"Recommendation data is temporarily unavailable.","recommendations":[],"jobs":[]}'
   echo "{\"provider\":\"$CI_PROVIDER\",\"github_allocation\":\"${GITHUB_ALLOCATION//[^a-z]/}\",\"mode\":\"$RUNNER_MODE\",\"count\":$(echo "$names" | grep -c . ),\"configured\":${configured},\"token\":$(pool_tokens_ready 2>/dev/null && echo true || echo false),\"autoscale\":\"${as} [${AUTOSCALE_MIN}-${AUTOSCALE_MAX}, buffer ${AUTOSCALE_MIN_IDLE}]${growth}\",\"image_autoupdate\":\"$(echo "$iu" | json_escape)\",\"warning\":\"${warn}\",\"security\":\"${sec}\",\"stale\":${stalec},\"pools\":${pools},\"recommendations\":${recommendations},\"docker_store_budget\":${store_budget},\"runners\":${out}}"
 }
@@ -5707,7 +5710,7 @@ case "${1:-status}" in
   start)        with_fleet_lock wait cmd_start ;;
   github-jit-daemon) jit_daemon ;;
   github-jit-drain) with_fleet_lock wait jit_drain ;;
-  github-jit-status) if [ -f "$JIT_STATUS" ]; then cat "$JIT_STATUS"; else printf '{}\n'; fi ;;
+  github-jit-status) jit_status_json ;;
   boot-autostart)   cmd_boot_autostart ;;
   docker-stopping)  cmd_docker_stopping ;;
   stop)         with_fleet_lock wait cmd_stop ;;

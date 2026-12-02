@@ -4,6 +4,7 @@
 JIT_LABEL=net.unraid.ci-runner-farm.jit
 JIT_STATE="$CFGDIR/github-jit"
 JIT_STATUS="$RUNDIR/github-jit-status.json"
+JIT_LOCK="$RUNDIR/github-jit-daemon.lock"
 
 jit_diagnostic() {
   local message="$1" active="${2:-0}" queued="${3:--1}" repo="${4:-}"
@@ -21,6 +22,20 @@ jit_pending() {
     [ ! -e "$record" ] || return 0
   done
   return 1
+}
+
+jit_daemon_running() {
+  [ -r "$JIT_LOCK" ] && ! (flock -n 6) 6<"$JIT_LOCK"
+}
+
+jit_status_json() {
+  local state=stopped snapshot='{}'
+  if jit_daemon_running; then
+    state=started
+    [ ! -e "$JIT_STATE/drain" ] || state=draining
+  fi
+  [ ! -r "$JIT_STATUS" ] || snapshot="$(cat "$JIT_STATUS")"
+  jq -c --arg state "$state" '. + {state:$state}' <<< "$snapshot"
 }
 
 jit_validate() {
@@ -282,8 +297,10 @@ jit_tick() {
     { jit_diagnostic "Job polling paused. Check Actions read access and API limits." "$active"; return 1; }
   if [ "$active" -ge "$RUNNER_COUNT" ]; then
     jit_diagnostic "Concurrent runner limit reached" "$active" "$JIT_QUEUED"
+  elif [ "$JIT_QUEUED" = 0 ]; then
+    jit_diagnostic "Waiting for a matching GitHub job" "$active" "$JIT_QUEUED"
   elif [ -z "$JIT_CANDIDATE" ]; then
-    jit_diagnostic "No uncovered jobs match the configured labels" "$active" "$JIT_QUEUED"
+    jit_diagnostic "Queued jobs already have runners starting or waiting" "$active" "$JIT_QUEUED"
   elif ! jit_admit "$((active+1))"; then
     jit_diagnostic "Host resource policy paused new allocations" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE"
   elif ! printf '%s\n' "$(date +%s%3N)" > "$JIT_STATE/served.${JIT_CANDIDATE//\//+}"; then
@@ -313,7 +330,7 @@ jit_daemon() {
       [[ "$delay" =~ ^[1-9][0-9]{1,2}$ ]] && [ "$delay" -ge 15 ] && [ "$delay" -le 600 ] || delay=30
       sleep "$delay"
     done
-  ) 6>"$RUNDIR/github-jit-daemon.lock"
+  ) 6>"$JIT_LOCK"
 }
 
 jit_start() {
@@ -329,6 +346,9 @@ jit_start() {
   fi
   (umask 077; mkdir -p "$JIT_STATE") || return 1
   rm -f -- "$JIT_STATE/drain" || return 1
+  if ! jit_daemon_running && ! jit_pending; then
+    jit_diagnostic "Checking GitHub for queued jobs"
+  fi
   nohup "$0" github-jit-daemon >>"$RUNDIR/github-jit.log" 2>&1 &
   log "GitHub JIT scheduler requested"
 }

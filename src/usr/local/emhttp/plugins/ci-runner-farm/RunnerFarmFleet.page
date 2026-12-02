@@ -13,7 +13,7 @@ Tag="server"
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>
 <div id="crf-warn" class="crf-banner crf-banner-warn" style="display:none"></div>
 <div id="crf-jit" class="crf-banner" style="display:none" role="status"></div>
-<ul id="crf-jit-workers" style="display:none" aria-label="JIT runners"></ul>
+<ul id="crf-jit-workers" class="crf-jit-slots" style="display:none" aria-label="JIT runner slots"></ul>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
 
 <div class="crf-stats" id="crf-stats">
@@ -27,7 +27,7 @@ Tag="server"
 </div>
 
 <div class="crf-toolbar">
-  <uui-button size="xs" onclick="crfAction('start')">Start</uui-button>
+  <uui-button id="crf-fleet-start" size="xs" onclick="crfAction('start')">Start</uui-button>
   <uui-button variant="secondary" size="xs" onclick="crfAction('stop')">Stop</uui-button>
   <uui-button variant="secondary" size="xs" onclick="crfAction('restart')">Restart</uui-button>
   <uui-button variant="outline" size="xs" onclick="crfAction('validate')">Validate (no token)</uui-button>
@@ -78,6 +78,8 @@ Tag="server"
   .crf-stat-value{font-size:22px;font-weight:500;line-height:1.05;color:var(--text-color)}
   .crf-stat-small{font-size:13px;color:var(--text-color);margin-top:1px;line-height:1.3}
   .crf-c-ok{color:var(--crf-ok)}.crf-c-busy{color:var(--crf-busy)}
+  .crf-jit-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;list-style:none;padding:0;margin:6px 0 8px}
+  .crf-jit-slots li{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;overflow-wrap:anywhere}
   .crf-cache-clear{font-size:11px;color:var(--link-text-color);text-decoration:none;margin-top:3px;cursor:pointer;width:fit-content}
   .crf-cache-clear:hover{text-decoration:underline}
   .crf-cache-clear:focus-visible{outline:2px solid var(--link-text-color,#29b6f6);outline-offset:1px;border-radius:3px}
@@ -150,7 +152,33 @@ function crfFarmLog(){
 crfFarmLog(); setInterval(crfFarmLog,10000);
 /* Lightweight theme-following toast for action feedback. */
 const CRF_TOAST_MSG={start:'Fleet started',stop:'Fleet stopped',restart:'Fleet restarted',validate:'Validation finished'};
-function crfDoAction(a){ crfPost({action:a}).then(o=>{crfLog(o); crfRefresh(); if(o.ok!==false) crfToast(CRF_TOAST_MSG[a]||a); else crfToast((CRF_TOAST_MSG[a]||a)+' failed'+(o.error?': '+o.error:'')); }).catch(e=>{ crfToast((CRF_TOAST_MSG[a]||a)+' failed'); console.error('ci-runner-farm '+a+':',e); }); }
+let crfJitStarting=false;
+function crfDoAction(a){
+  const jitStart=a==='start'&&window.CRF_LAST?.github_allocation==='jit';
+  const button=document.getElementById('crf-fleet-start');
+  if(jitStart){
+    if(crfJitStarting) return;
+    crfJitStarting=true;
+    button.disabled=true;
+    button.textContent='Starting…';
+    document.getElementById('crf-jit').textContent='Dynamic JIT · Starting…';
+  }
+  crfPost({action:a}).then(o=>{
+    crfLog(o);
+    if(o.ok!==false) crfToast(jitStart?'JIT start requested':(CRF_TOAST_MSG[a]||a));
+    else crfToast((CRF_TOAST_MSG[a]||a)+' failed'+(o.error?': '+o.error:''));
+  }).catch(e=>{
+    crfToast((CRF_TOAST_MSG[a]||a)+' failed');
+    console.error('ci-runner-farm '+a+':',e);
+  }).finally(()=>{
+    if(jitStart){
+      crfJitStarting=false;
+      button.disabled=false;
+      button.textContent='Start';
+    }
+    crfRefresh();
+  });
+}
 function crfAction(a){
   /* Confirm the live impact when any runner is mid-job. GitLab managers drain
      gracefully with SIGQUIT; GitHub keeps its existing force-stop behavior. */
@@ -246,6 +274,40 @@ function crfRenderRecommendations(x){
   }
   if(el.innerHTML!==html) el.innerHTML=html;
 }
+function crfRenderJit(d){
+  const schedule=d.jit;
+  const state=schedule?.state;
+  const limit=Math.max(0,Math.min(20,Number(d.configured)||0));
+  const report=Array.isArray(schedule?.workers)?schedule.workers:[];
+  const active=Math.max(report.length,Number(schedule?.active)||0);
+  const banner=document.getElementById('crf-jit');
+  const slots=document.getElementById('crf-jit-workers');
+  const title=crfJitStarting?'Starting…':({started:'Started',draining:'Draining',stopped:'Stopped'}[state]||'Status unavailable');
+  const detail=state==='started'||state==='draining'
+    ? schedule.reason
+    : state==='stopped'?'Use Start to resume polling for GitHub jobs.':'';
+  const queued=state==='started'&&schedule.queued>=0?' · '+schedule.queued+' matching queued':'';
+  banner.textContent='Dynamic JIT · '+title+' · '+active+' / '+limit+' allocated'+queued
+    +(!crfJitStarting&&detail?' · '+detail+(schedule.repository?' ('+schedule.repository+')':''):'')
+    +(!crfJitStarting&&schedule?.updated?' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString():'');
+  const count=Math.max(limit,active);
+  const rows=Array.from({length:count},(_,index)=>{
+    const worker=report[index];
+    const phase=worker?.phase||(index<active?'Allocation pending'
+      :state==='started'?'Awaiting a job'
+      :state==='draining'||state==='stopped'?'Paused':'Waiting for status');
+    const row=document.createElement('li');
+    const name=document.createElement('strong');
+    const label=document.createElement('span');
+    name.textContent=worker?.name||'Slot '+(index+1);
+    label.textContent=worker?worker.repository+' · '+phase:phase;
+    label.className='crf-muted';
+    row.append(name,label);
+    return row;
+  });
+  slots.replaceChildren(...rows);
+  slots.style.display=count?'':'none';
+}
 function crfRefresh(){
   // In-flight guard: never stack a new status poll while the previous is still
   // outstanding, so a slow backend can't spiral into overlapping polls.
@@ -259,20 +321,8 @@ function crfRefresh(){
     for (const id of ['crf-stats','crf-recommendations','crf-static-bays','crf-static-scale']) {
       document.getElementById(id).style.display=dynamic?'none':'';
     }
-    const schedule=d.jit;
-    jit.textContent=schedule?.reason
-      ? 'Dynamic JIT · '+schedule.active+' allocated'+(schedule.queued>=0?' · '+schedule.queued+' matching queued':'')
-        +' · '+schedule.reason+(schedule.repository?' ('+schedule.repository+')':'')
-        +' · Updated '+new Date(schedule.updated*1000).toLocaleTimeString()
-      : 'Dynamic JIT · Start the fleet to begin polling';
-    const workers=document.getElementById('crf-jit-workers');
-    const report=dynamic&&Array.isArray(schedule?.workers)?schedule.workers:[];
-    workers.style.display=report.length?'':'none';
-    workers.replaceChildren(...report.map(worker=>{
-      const row=document.createElement('li');
-      row.textContent=worker.name+' · '+worker.repository+' · '+worker.phase;
-      return row;
-    }));
+    if(dynamic) crfRenderJit(d);
+    else document.getElementById('crf-jit-workers').style.display='none';
     if(!dynamic) crfRenderRecommendations(d.recommendations);
     const provider=(d.provider==='gitlab'||d.provider==='github')?d.provider:((d.runners||[]).some(r=>r.provider==='gitlab')?'gitlab':'github');
     const warn=document.getElementById('crf-warn');
@@ -372,7 +422,7 @@ function crfRefresh(){
 }
 crfRefresh(); setInterval(crfRefresh,5000);
 function crfQueued(){
-  if(!crfFleetActive()) return;
+  if(!crfFleetActive()||window.CRF_LAST?.github_allocation==='jit') return;
   crfPost({action:'queued-json'}).then(d=>{
     const el=document.getElementById('crf-s-q'); if(!el) return;
     const label=document.getElementById('crf-s-q-label');

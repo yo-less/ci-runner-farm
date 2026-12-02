@@ -23,6 +23,7 @@ jobs:
       - name: Test and package
         env:
           REPO: ${{ github.repository }}
+          PLUGIN_AUTHOR: yo-less
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-arcon\.[1-9][0-9]*$ ]]
@@ -43,6 +44,7 @@ jobs:
           package="$(entity packageName)"
           [[ "$package" =~ ^ci-runner-farm-[0-9A-Za-z.-]+\.tgz$ ]]
           test "$(entity releaseTag)" = "$GITHUB_REF_NAME"
+          test "$(entity author)" = "$PLUGIN_AUTHOR"
           test "$(entity pluginURL)" = "https://github.com/$REPO/releases/latest/download/ci-runner-farm.plg"
           test "$(entity packageURL)" = "https://github.com/$REPO/releases/download/$GITHUB_REF_NAME/$package"
           test "$(entity packageMD5)" = "$(md5sum ci-runner-farm.tgz | cut -d' ' -f1)"

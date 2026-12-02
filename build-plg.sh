@@ -14,6 +14,7 @@
 #                     Defaults to 0 for local dev builds.
 #   DATE              YYYY.MM.DD.HHMM build stamp. Defaults to now (UTC).
 #   REPO              owner/name on GitHub, used for pluginURL + support URL.
+#   PLUGIN_AUTHOR     Display name in Unraid. Defaults to Lime Technology.
 #   CHANNEL           stable (default) or nightly. Nightly emits a separate
 #                     preview artifact and release channel from the same source
 #                     tree while preserving the runtime/config contract.
@@ -39,6 +40,9 @@ OUT="${ASSET_NAME}.plg"
 SRCDIR="src/usr/local/emhttp/plugins/${NAME}"
 TGZ="${ASSET_NAME}.tgz"
 REPO="${REPO:-unraid/ci-runner-farm}"
+PLUGIN_AUTHOR="${PLUGIN_AUTHOR:-Lime Technology}"
+[[ "$PLUGIN_AUTHOR" =~ ^[A-Za-z0-9][A-Za-z0-9_.\ -]*$ ]] ||
+  { echo "PLUGIN_AUTHOR contains unsupported characters" >&2; exit 1; }
 
 # Build the .tgz package REPRODUCIBLY: byte-identical output (=> identical MD5)
 # across CI runs from the same source, so the publish job can rebuild the package
@@ -428,7 +432,7 @@ cat > "$OUT" <<PLG
 <?xml version='1.0' standalone='yes'?>
 <!DOCTYPE PLUGIN [
 <!ENTITY name          "${NAME}">
-<!ENTITY author        "Lime Technology">
+<!ENTITY author        "${PLUGIN_AUTHOR}">
 <!ENTITY version       "${VERSION}">
 <!ENTITY pluginVersion "${INTERNAL_VERSION}">
 <!ENTITY releaseTag    "${RELEASE_TAG}">

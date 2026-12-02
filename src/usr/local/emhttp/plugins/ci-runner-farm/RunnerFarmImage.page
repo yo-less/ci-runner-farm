@@ -70,6 +70,7 @@ DFBLOCK;
 ?>
 <script src="<?autov('/plugins/dynamix/javascript/ace/ace.js')?>"></script>
 
+<?php include '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-brand.php'; ?>
 <div class="crfi-band" id="crfi-band">
   <div class="crfs-tok-status">
     <span class="crf-ball" id="crfi-ball"></span>

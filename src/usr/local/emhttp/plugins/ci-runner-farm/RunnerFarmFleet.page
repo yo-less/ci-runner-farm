@@ -10,6 +10,7 @@ Tag="server"
    order. Only Fleet-specific pollers, rendering, and styles live in this file. */
 ?>
 <?php include_once '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-core.php'; ?>
+<?php include '/usr/local/emhttp/plugins/ci-runner-farm/include/crf-brand.php'; ?>
 <div class="crf-fleet-layout">
 <div class="crf-fleet-main">
 <div id="crf-sec" class="crf-banner crf-banner-sec" style="display:none"></div>

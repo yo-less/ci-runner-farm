@@ -27,6 +27,11 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
     --crf-radius:14px;
   }
   .crf-muted{color:var(--alt-text-color)}
+  .crf-brand{
+    width:min(248px,100%);aspect-ratio:4;overflow:hidden;
+    margin:6px 0 15px;border-radius:var(--crf-radius);background:#101317;
+  }
+  .crf-brand img{display:block;width:100%;height:100%;object-fit:cover}
   .crf-banner{margin:6px 0 8px;padding:10px 12px;border-radius:6px;font-size:13px;line-height:1.4}
   .crf-banner-sec{border:1px solid var(--crf-busy);background:color-mix(in srgb,var(--crf-busy) 12%,var(--background-color));color:var(--text-color);font-weight:bold}
   .crf-banner-warn{border:1px solid var(--crf-err);background:color-mix(in srgb,var(--crf-err) 12%,var(--background-color));color:var(--text-color)}

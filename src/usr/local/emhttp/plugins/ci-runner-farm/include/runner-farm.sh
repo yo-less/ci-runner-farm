@@ -61,6 +61,12 @@ QUEUED_POOLS="false"                  # retired setting; true requires configura
 ELASTIC_POOLS="false"                 # retired setting; true requires configuration migration
 DOCKER_CACHE_MIN_FREE_PERCENT="15"     # reclaim completed DinD stores below this free-space threshold; 0 disables
 DOCKER_CACHE_BUILDERS=""              # optional comma-separated reusable Buildx builder names eligible for pressure eviction
+HOST_BUILDKIT_GC="false"
+HOST_BUILDKIT_AGE_DAYS="7"
+HOST_BUILDKIT_RESERVED_GB="10"
+HOST_BUILDKIT_MAX_GB="30"
+HOST_BUILDKIT_FREE_GB="40"
+HOST_BUILDKIT_INTERVAL_MIN="15"
 PODMAN_POOL_STORAGE="false"           # qualified ephemeral GitHub DinD: private Podman stores on the pool
 STORAGE_START_GUARD="false"           # GitHub start/pull admission; independent from cache cleanup
 STORAGE_START_MIN_BYTES="0"           # enabled policy requires explicit positive byte and inode floors
@@ -212,7 +218,8 @@ AUTOSCALE_MAX AUTOSCALE_MIN_IDLE AUTOSCALE_STEP AUTOSCALE_INTERVAL \
 AUTOSCALE_IDLE_GRACE GROWTH_BACKPRESSURE GROWTH_CPU_CEILING GROWTH_MEMORY_RESERVE \
 IMAGE_AUTOUPDATE IMAGE_AUTOUPDATE_INTERVAL IMAGE_DRAIN_TIMEOUT \
 DASHBOARD_WIDGET_ENABLE GITHUB_ALLOCATION JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID \
-DEPLOY_RULES DEPLOY_ENABLED DEPLOY_REPO DEPLOY_BRANCH DEPLOY_WORKFLOW DEPLOY_PUBLISH_STEP DEPLOY_PROJECT DEPLOY_SERVICE DEPLOY_DIRECTORY"
+DEPLOY_RULES DEPLOY_ENABLED DEPLOY_REPO DEPLOY_BRANCH DEPLOY_WORKFLOW DEPLOY_PUBLISH_STEP DEPLOY_PROJECT DEPLOY_SERVICE DEPLOY_DIRECTORY \
+HOST_BUILDKIT_GC HOST_BUILDKIT_AGE_DAYS HOST_BUILDKIT_RESERVED_GB HOST_BUILDKIT_MAX_GB HOST_BUILDKIT_FREE_GB HOST_BUILDKIT_INTERVAL_MIN"
 
 # The subset of the allowlist whose values reach arithmetic contexts ($(( )), seq,
 # sleep, integer tests). Bash EVALUATES the contents of a variable used inside
@@ -222,7 +229,7 @@ DEPLOY_RULES DEPLOY_ENABLED DEPLOY_REPO DEPLOY_BRANCH DEPLOY_WORKFLOW DEPLOY_PUB
 # RUNNER_MEMORY and WORK_TMPFS_SIZE (unit-suffixed).
 CFG_NUMERIC_KEYS="STORAGE_START_MIN_BYTES STORAGE_START_MIN_INODES RUNNER_COUNT MIRROR_PORT AUTOSCALE_MIN AUTOSCALE_MAX AUTOSCALE_MIN_IDLE \
 AUTOSCALE_STEP AUTOSCALE_INTERVAL AUTOSCALE_IDLE_GRACE IMAGE_AUTOUPDATE_INTERVAL \
-IMAGE_DRAIN_TIMEOUT GITLAB_SHUTDOWN_TIMEOUT GITLAB_SHM_SIZE DOCKER_CACHE_MIN_FREE_PERCENT DOCKER_STORE_BUDGET_GIB GROWTH_CPU_CEILING JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID"
+IMAGE_DRAIN_TIMEOUT GITLAB_SHUTDOWN_TIMEOUT GITLAB_SHM_SIZE DOCKER_CACHE_MIN_FREE_PERCENT DOCKER_STORE_BUDGET_GIB GROWTH_CPU_CEILING JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID HOST_BUILDKIT_AGE_DAYS HOST_BUILDKIT_RESERVED_GB HOST_BUILDKIT_MAX_GB HOST_BUILDKIT_FREE_GB HOST_BUILDKIT_INTERVAL_MIN"
 
 # Read ci-runner-farm.cfg WITHOUT sourcing it (the file is written by the web form, so
 # sourcing would execute anything a crafted value smuggled in). Parse KEY="value"
@@ -242,6 +249,12 @@ load_cfg() {
   DEPLOY_SERVICE="notenmanager"
   DEPLOY_DIRECTORY="/mnt/main/docker/compose-files/notenmanager"
   # Omitting an optional policy is an explicit opt-out on daemon reload.
+  HOST_BUILDKIT_GC="false"
+  HOST_BUILDKIT_AGE_DAYS="7"
+  HOST_BUILDKIT_RESERVED_GB="10"
+  HOST_BUILDKIT_MAX_GB="30"
+  HOST_BUILDKIT_FREE_GB="40"
+  HOST_BUILDKIT_INTERVAL_MIN="15"
   DOCKER_CACHE_BUILDERS=""
   DOCKER_JOB_PRUNE="false"
   DOCKER_STORE_BUDGET_GIB="0"
@@ -1924,6 +1937,7 @@ lifecycle_daemon() {
       # Runners and helpers started under the lock must not hold the event
       # pipe open after this daemon ends.
       with_fleet_lock try lifecycle_tick {LIFECYCLE_EVENT_FD}<&-
+      host_buildkit_maybe_start {LIFECYCLE_EVENT_FD}<&-
       next=$(( $(date +%s) + LIFECYCLE_INTERVAL ))
       continue
     fi
@@ -5023,7 +5037,7 @@ cmd_status_json() {
     recommendations="$(cmd_recommendations_json 2>/dev/null)"
   fi
   [ -n "$recommendations" ] || recommendations='{"version":1,"source":"live-heuristic","confidence":"low","queue":{"count":-1,"age":999999},"usage_age":999999,"history":{"keys":0,"samples":0,"last_completed":0,"retention_days":90},"summary":"Recommendation data is temporarily unavailable.","recommendations":[],"jobs":[]}'
-  echo "{\"provider\":\"$CI_PROVIDER\",\"github_allocation\":\"${GITHUB_ALLOCATION//[^a-z]/}\",\"mode\":\"$RUNNER_MODE\",\"count\":$(echo "$names" | grep -c . ),\"configured\":${configured},\"token\":$(pool_tokens_ready 2>/dev/null && echo true || echo false),\"autoscale\":\"${as} [${AUTOSCALE_MIN}-${AUTOSCALE_MAX}, buffer ${AUTOSCALE_MIN_IDLE}]${growth}\",\"image_autoupdate\":\"$(echo "$iu" | json_escape)\",\"warning\":\"${warn}\",\"security\":\"${sec}\",\"stale\":${stalec},\"pools\":${pools},\"recommendations\":${recommendations},\"docker_store_budget\":${store_budget},\"runners\":${out}}"
+  echo "{\"provider\":\"$CI_PROVIDER\",\"github_allocation\":\"${GITHUB_ALLOCATION//[^a-z]/}\",\"mode\":\"$RUNNER_MODE\",\"count\":$(echo "$names" | grep -c . ),\"configured\":${configured},\"token\":$(pool_tokens_ready 2>/dev/null && echo true || echo false),\"autoscale\":\"${as} [${AUTOSCALE_MIN}-${AUTOSCALE_MAX}, buffer ${AUTOSCALE_MIN_IDLE}]${growth}\",\"image_autoupdate\":\"$(echo "$iu" | json_escape)\",\"warning\":\"${warn}\",\"security\":\"${sec}\",\"stale\":${stalec},\"pools\":${pools},\"recommendations\":${recommendations},\"docker_store_budget\":${store_budget},\"host_buildkit\":$(host_buildkit_status_json 2>/dev/null || printf '{"enabled":false}'),\"runners\":${out}}"
 }
 
 # Aggregate-only status for the Main -> Dashboard nchan widget: {count,up,busy,idle}.
@@ -5736,6 +5750,8 @@ cmd_docker_stopping() {
 source "$PROVIDER_DIR/../github-jit.sh"
 # shellcheck source=github-deploy.sh
 source "$PROVIDER_DIR/../github-deploy.sh"
+# shellcheck source=host-buildkit.sh
+source "$PROVIDER_DIR/../host-buildkit.sh"
 JIT_ENTRYPOINT="$PROVIDER_DIR/../github-jit-entrypoint.sh"
 
 # Test harnesses may source the engine to exercise adapter functions with
@@ -5750,6 +5766,7 @@ case "${1:-status}" in
   github-jit-drain) with_fleet_lock wait jit_drain ;;
   github-jit-status) jit_status_json ;;
   github-jit-deploy-tick) deploy_tick ;;
+  host-buildkit-tick) host_buildkit_tick ;;
   boot-autostart)   cmd_boot_autostart ;;
   docker-stopping)  cmd_docker_stopping ;;
   stop)         with_fleet_lock wait cmd_stop ;;

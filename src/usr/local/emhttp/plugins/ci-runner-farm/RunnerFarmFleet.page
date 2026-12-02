@@ -31,6 +31,7 @@ Tag="server"
 </div>
 <div id="crf-jit" class="crf-banner crf-jit-status" style="display:none" role="status"></div>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
+<div id="crf-host-buildkit" class="crf-banner crf-banner-info" style="display:none"></div>
 <section id="crf-deployment" class="crf-deployment" style="display:none" aria-label="Automatic deployment" aria-live="polite"></section>
 
 <div class="crf-stats" id="crf-stats" style="display:none">
@@ -548,6 +549,22 @@ function crfRefresh(){
       throw new Error('incomplete fleet status');
     }
     window.CRF_LAST=d;
+    const gc=document.getElementById('crf-host-buildkit');
+    if(gc){
+      const cache=d.host_buildkit;
+      gc.style.display=cache?.enabled?'block':'none';
+      gc.textContent='';
+      if(cache?.enabled){
+        const label=document.createElement('strong');
+        label.textContent='Host BuildKit cache · ';
+        const details=document.createElement('span');
+        details.textContent=(cache.message||'Waiting for maintenance')+
+          (Number.isFinite(cache.reclaimed_bytes)?' · '+(cache.reclaimed_bytes/1e9).toFixed(2)+' GB reclaimed':'')+
+          (Number.isFinite(cache.free_bytes)?' · '+(cache.free_bytes/1e9).toFixed(1)+' GB free':'')+
+          (cache.updated?' · '+new Date(cache.updated*1000).toLocaleString():'');
+        gc.append(label,details);
+      }
+    }
     document.getElementById('crf-fleet-validate').textContent=d.token===false?'Validate (no token)':'Validate';
     const jit=document.getElementById('crf-jit');
     const dynamic=d.github_allocation==='jit';

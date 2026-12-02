@@ -48,6 +48,24 @@ recreations and survives reboot. Check Fleet for deployment status. No
 automatic rollback or volume changes are performed. The runner receives no
 additional privileges or deployment credential. Other projects are unaffected.
 
+## Arcon: host BuildKit cache maintenance
+
+Settings → BuildKit cache enables periodic garbage collection of the local
+Unraid Engine's built-in BuildKit cache. It is off by default because this
+cache can include builds outside the farm. The default policy checks pressure
+every 15 minutes and runs age-based cleanup daily (7 days unused, 10 GB cache
+reserve, 30 GB cache target, 40 GB Docker filesystem free-space target).
+These are decimal GB, and targets are best-effort. Under pressure BuildKit
+may evict younger unused cache, but not active references. Engine API 1.48+
+supports the full policy; older engines supporting keep-storage run only the
+age pass. Fleet shows the last outcome, reclaimed bytes and free space.
+A single worker runs outside fleet.lock, only while the farm is running,
+and defers when JIT workers/queued jobs or host-socket runners are present.
+It never calls system prune or prunes images, volumes, containers, external
+Buildx builders, package caches or private DinD stores. It does not edit
+daemon.json or restart Docker. Existing JIT anonymous-volume cleanup remains
+unchanged.
+
 ## Architecture
 
 GitHub mode preserves the original container model: each `ci-runner-N`

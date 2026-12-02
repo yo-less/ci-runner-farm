@@ -44,6 +44,12 @@ $defaults = [
   'USER_SHARE_MOUNTS'=>'',
   'CACHE_MOUNTS'=>'pnpm-store:/home/runner/.local/share/pnpm/store npm:/home/runner/.npm yarn:/home/runner/.cache/yarn ms-playwright:/home/runner/.cache/ms-playwright',
   'PODMAN_POOL_STORAGE'=>'false',
+  'HOST_BUILDKIT_GC'=>'false',
+  'HOST_BUILDKIT_AGE_DAYS'=>'7',
+  'HOST_BUILDKIT_RESERVED_GB'=>'10',
+  'HOST_BUILDKIT_MAX_GB'=>'30',
+  'HOST_BUILDKIT_FREE_GB'=>'40',
+  'HOST_BUILDKIT_INTERVAL_MIN'=>'15',
   'STORAGE_START_GUARD'=>'false', 'STORAGE_START_MIN_BYTES'=>'0', 'STORAGE_START_MIN_INODES'=>'0',
   'DIND'=>'true', 'SHARE_DOCKER_SOCK'=>'false', 'SHARED_IMAGE_CACHE'=>'true', 'NETWORK_ISOLATION'=>'off',
   'ARTIFACT_ENDPOINT'=>'',
@@ -538,6 +544,34 @@ _(User-share mounts)_:
 
 :crf_user_share_mounts_plug:
 > Optional space-separated <code>host-path:container-path:ro|rw</code> mounts for CI jobs. Example: <code>/mnt/user/ci-runner/shared:/mnt/shared:rw</code>. Each source must be an existing directory under an Unraid user share. Destinations must be safe paths under <code>/mnt</code> in the job container. GitHub and GitLab jobs receive these mounts; the selected mode controls write access. Every job routed to this farm can access each configured mount, so route only trusted repositories to it. Keep <code>CACHE_ROOT</code> and Docker data on a pool, not a FUSE user share. Leave blank when no job needs a host share.
+:end
+
+### BuildKit cache
+
+_(Automatic host BuildKit cache management)_:
+: <select name="HOST_BUILDKIT_GC"><option value="false" <?=crf_sel($cfg,'HOST_BUILDKIT_GC','false')?>>Disabled</option><option value="true" <?=crf_sel($cfg,'HOST_BUILDKIT_GC','true')?>>Enabled</option></select>
+
+:crf_host_buildkit_plug:
+> Applies to the default BuildKit cache of the local Unraid Docker daemon (including cache from other host builds), not remote/named builders or private DinD caches. Runs while the fleet is started, prefers idle periods, and never invokes system, volume, container, or image pruning. BuildKit retains actively referenced records. JIT jobs use disposable Docker stores; their existing lifecycle cleanup is unchanged. No Docker restart or daemon.json edit is needed.
+:end
+
+_(Unused cache retention)_:
+: <input type="number" name="HOST_BUILDKIT_AGE_DAYS" min="1" max="3650" value="<?=crf_g($cfg,'HOST_BUILDKIT_AGE_DAYS')?>"> days
+
+_(Reserved cache space)_:
+: <input type="number" name="HOST_BUILDKIT_RESERVED_GB" min="1" max="100000" value="<?=crf_g($cfg,'HOST_BUILDKIT_RESERVED_GB')?>"> GB
+
+_(Maximum cache usage target)_:
+: <input type="number" name="HOST_BUILDKIT_MAX_GB" min="1" max="100000" value="<?=crf_g($cfg,'HOST_BUILDKIT_MAX_GB')?>"> GB
+
+_(Minimum Docker free-space target)_:
+: <input type="number" name="HOST_BUILDKIT_FREE_GB" min="1" max="100000" value="<?=crf_g($cfg,'HOST_BUILDKIT_FREE_GB')?>"> GB
+
+_(Pressure check interval)_:
+: <input type="number" name="HOST_BUILDKIT_INTERVAL_MIN" min="5" max="1440" value="<?=crf_g($cfg,'HOST_BUILDKIT_INTERVAL_MIN')?>"> minutes
+
+:crf_host_buildkit_policy_plug:
+> Daily age-based cleanup preserves the reserved cache amount. Pressure checks ask BuildKit to reclaim least-recently-used unused cache toward the maximum cache and minimum free-space targets, without dropping below the reserve. Under pressure, younger unused records may be reclaimed. Targets are best effort; unrelated Docker usage or pinned cache may prevent recovery. Docker Engine API 1.48 or later supports all three limits. Older supported engines perform daily age-based cleanup only. Review the last result in Fleet.
 :end
 
 ### Docker

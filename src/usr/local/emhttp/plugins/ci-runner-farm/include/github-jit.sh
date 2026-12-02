@@ -385,6 +385,7 @@ jit_daemon() {
       if [ "$GITHUB_ALLOCATION" = jit ] && { [ -n "${DEPLOY_RULES:-}" ] || [ "${DEPLOY_ENABLED:-false}" = true ]; } && [ ! -e "$JIT_STATE/drain" ]; then
         "$0" github-jit-deploy-tick 6>&- >/dev/null 2>&1 &
       fi
+      host_buildkit_maybe_start 6>&-
       local delay="$JIT_POLL_INTERVAL"
       [[ "$delay" =~ ^[1-9][0-9]{1,2}$ ]] && [ "$delay" -ge 15 ] && [ "$delay" -le 600 ] || delay=30
       sleep "$delay"

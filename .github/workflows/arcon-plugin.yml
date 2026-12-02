@@ -41,6 +41,8 @@ jobs:
           printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
           bash tests/github-jit.sh
           bash tests/github-deploy.sh
+          bash tests/host-buildkit.sh
+          bash -n src/usr/local/emhttp/plugins/ci-runner-farm/include/host-buildkit.sh
           bash -n src/usr/local/emhttp/plugins/ci-runner-farm/include/github-deploy.sh
           node tests/fleet-jit-ui.cjs
           node tests/arcon-header.cjs
@@ -72,6 +74,7 @@ jobs:
           tar -tzf ci-runner-farm.tgz > package-files.txt
           grep -Fx './include/github-jit.sh' package-files.txt
           grep -Fx './include/github-deploy.sh' package-files.txt
+          grep -Fx './include/host-buildkit.sh' package-files.txt
           grep -Fx './include/github-jit-entrypoint.sh' package-files.txt
           grep -Fx './RunnerFarmHeader.page' package-files.txt
           grep -Fx './include/arcon-branding.php' package-files.txt

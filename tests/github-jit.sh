@@ -36,7 +36,8 @@ jit_candidate "$labels"
 [ "$JIT_CANDIDATE" = owner/alpha ]
 
 name=ci-runner-jit-test
-jit_journal "$name" owner/alpha
+# Read journals from releases that used the container name at GitHub as well.
+jq -n --argjson created "$(date +%s)" '{repository:"owner/alpha", created:$created}' > "$JIT_STATE/$name.json"
 docker() { [ "$*" = "rm -v $name" ] || return 1; touch "$temp/removed"; }
 jit_registrations() { printf '[{"name":"%s","status":"online","busy":true,"id":2}]\n' "$name"; }
 jit_reconcile "$name|running"
@@ -56,6 +57,23 @@ jit_reconcile ""
 [ -e "$temp/deregistered" ]
 if jit_pending; then exit 1; fi
 
+jit_registrations() { printf '%s\n' '[{"name":"ALPHA-1","status":"offline","busy":false,"id":2}]'; }
+jit_journal "$name" owner/alpha alpha-2 3
+[ "$(jit_runner_name owner/alpha)" = alpha-3 ]
+[ "$(jit_runner_name owner/beta)" = beta-1 ]
+jit_journal "$name" owner/alpha alpha-2 3 "$(( $(date +%s)-180 ))"
+jit_registrations() { printf '%s\n' '[{"name":"alpha-2","status":"offline","busy":false,"id":4}]'; }
+gh_api() { echo "unexpected API request" >&2; return 1; }
+jit_reconcile ""
+if jit_pending; then exit 1; fi
+[ "$(jit_runner_name owner/alpha)" = alpha-1 ]
+
+jit_journal "$name" owner/alpha alpha-2 null "$(( $(date +%s)-180 ))"
+jit_reconcile ""
+[ "$JIT_ACTIVE" = 1 ]
+jit_pending
+rm "$JIT_STATE/$name.json"
+
 runner_starts_allowed() { return 0; }
 crf_storage_start_admit() { return 0; }
 growth_gate_admit() { [ "$AUTOSCALE/$AUTOSCALE_MIN/$GROWTH_BACKPRESSURE" = true/0/true ]; }
@@ -67,4 +85,4 @@ docker() { [ "$1" = ps ]; }
 touch "$JIT_STATE/drain"
 jit_tick
 jq -e '.active == 0 and (.reason | startswith("Draining"))' "$JIT_STATUS" >/dev/null
-printf '%s\n' 'github-jit: routing, fairness, resource admission, drain and reconciliation passed'
+printf '%s\n' 'github-jit: naming, routing, fairness, admission, drain and reconciliation passed'

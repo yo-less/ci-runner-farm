@@ -955,7 +955,8 @@ and respects storage admission when it is enabled. Choose repositories and
 workflows you trust. Private DinD still uses privileged containers.
 
 The controller journals each attempted allocation before registering it.
-The worker receives only one JIT configuration and exits after one job.
+GitHub displays JIT runners as `repository-1`, `repository-2` and so on.
+Each worker receives one JIT configuration and exits after one job.
 Workspace tmpfs and its anonymous Docker volume are disposable. Configured
 package caches and the registry mirror are shared as in static mode. Fleet
 shows allocation counts, the last scheduler decision and its timestamp.

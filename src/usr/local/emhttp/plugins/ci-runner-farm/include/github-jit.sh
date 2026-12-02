@@ -65,17 +65,46 @@ jit_list_jobs() {
 }
 
 jit_journal() {
-  local name="$1" repo="$2" tmp
+  local name="$1" repo="$2" runner_name="$3" runner_id="${4:-null}" created="${5:-$(date +%s)}" tmp
   tmp="$(mktemp "$JIT_STATE/.journal.XXXXXX")" || return 1
-  jq -n --arg repository "$repo" --argjson created "$(date +%s)" \
-    '{repository:$repository, created:$created}' > "$tmp" &&
+  jq -n --arg repository "$repo" --arg runner_name "$runner_name" \
+    --argjson runner_id "$runner_id" --argjson created "$created" \
+    '{repository:$repository, runner_name:$runner_name, runner_id:$runner_id, created:$created}' > "$tmp" &&
     mv -f -- "$tmp" "$JIT_STATE/$name.json" && sync -f "$JIT_STATE" ||
     { rm -f -- "$tmp"; return 1; }
 }
 
+jit_runner_name() {
+  local repo="$1" prefix remote journal reservation index=1
+  prefix="${repo##*/}"
+  prefix="${prefix,,}"
+  prefix="${prefix:0:50}"
+  remote="$(GH_API_BACKGROUND=1 jit_registrations "$repo")" || return 1
+  # A full paginated result may have hit the API helper's page limit.
+  jq -e 'length < 2000' <<< "$remote" >/dev/null || return 1
+  local -A occupied=()
+  while IFS= read -r reservation; do
+    [ -n "$reservation" ] || continue
+    occupied["${reservation,,}"]=1
+  done < <(jq -r '.[].name' <<< "$remote")
+  for journal in "$JIT_STATE"/ci-runner-jit-*.json; do
+    [ -f "$journal" ] || continue
+    reservation="$(jq -er --arg repo "${repo,,}" '
+      if (.repository | ascii_downcase) == $repo then .runner_name // "" else "" end
+    ' "$journal")" || return 1
+    [ -n "$reservation" ] || continue
+    occupied["${reservation,,}"]=1
+  done
+  while [ "${occupied[$prefix-$index]:-0}" = 1 ]; do
+    index=$((index+1))
+  done
+  printf '%s-%s\n' "$prefix" "$index"
+}
+
 jit_launch() {
-  local repo="$1" labels="$2" name body response config
+  local repo="$1" labels="$2" name runner_name runner_id created body response config
   name="ci-runner-jit-$(tr -d '-' < /proc/sys/kernel/random/uuid)"
+  runner_name="$(jit_runner_name "$repo")" || return 1
   local image
   image="$(effective_image)" || return 1
   if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -91,7 +120,8 @@ jit_launch() {
     arg="${ARGS[index]}"
     case "$arg" in
       "${MANAGED_LABEL%=*}=true") arg="$JIT_LABEL=true" ;;
-      "$GITHUB_RUNNER_NAME_LABEL="*) arg="$GITHUB_RUNNER_NAME_LABEL=$name" ;;
+      "$GITHUB_RUNNER_NAME_LABEL="*) arg="$GITHUB_RUNNER_NAME_LABEL=$runner_name" ;;
+      RUNNER_NAME=*) arg="RUNNER_NAME=$runner_name" ;;
       "$CACHE_ROOT/docker/$name:/var/lib/docker") arg="/var/lib/docker" ;;
       -v)
         if [ "${ARGS[index+1]}" = "$CACHE_ROOT/dind-logs/$name:/var/log/dind" ]; then
@@ -104,10 +134,13 @@ jit_launch() {
   # This is an anonymous volume. Removing the container with -v reclaims it.
   # The configured package caches and registry mirror remain available.
   image="${ARGS[-1]}"
-  jit_journal "$name" "$repo" || return 1
-  body="$(jq -cn --arg name "$name" --argjson labels "$labels" --argjson group "$JIT_RUNNER_GROUP_ID" \
+  created="$(date +%s)"
+  jit_journal "$name" "$repo" "$runner_name" null "$created" || return 1
+  body="$(jq -cn --arg name "$runner_name" --argjson labels "$labels" --argjson group "$JIT_RUNNER_GROUP_ID" \
     '{name:$name,labels:$labels,runner_group_id:$group,work_folder:"_work"}')" || return 1
   response="$(GH_API_BACKGROUND=1 gh_api POST "/repos/$repo/actions/runners/generate-jitconfig" "$body")" || return 1
+  runner_id="$(jq -er --arg name "$runner_name" '.runner | select(.name == $name) | .id | numbers | select(. > 0 and . == floor)' <<< "$response")" || return 1
+  jit_journal "$name" "$repo" "$runner_name" "$runner_id" "$created" || return 1
   config="$(jq -er '.encoded_jit_config | strings | select(test("^[A-Za-z0-9+/=_-]+$"))' <<< "$response")" || return 1
   docker run "${rebuilt[@]}" --pull=never --init --entrypoint /bin/bash \
     --mount "type=bind,src=$JIT_ENTRYPOINT,dst=/crf-jit-entrypoint.sh,readonly" \
@@ -121,7 +154,7 @@ jit_registrations() {
 }
 
 jit_reconcile() {
-  local containers="$1" journal name repo state remote registered id now created
+  local containers="$1" journal name repo state remote registered id now created runner_name runner_id
   local -A registry=()
   now="$(date +%s)"
   JIT_ACTIVE=0
@@ -131,6 +164,8 @@ jit_reconcile() {
     name="${journal##*/}"; name="${name%.json}"
     repo="$(jq -er '.repository | strings | select(test("^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$"))' "$journal")" || return 1
     created="$(jq -er '.created | numbers | floor' "$journal")" || return 1
+    runner_name="$(jq -er --arg legacy "$name" '.runner_name // $legacy | strings' "$journal")" || return 1
+    runner_id="$(jq -er 'if has("runner_name") then (.runner_id // "pending") else "legacy" end' "$journal")" || return 1
     state="$(awk -F'|' -v name="$name" '$1 == name {print $2}' <<< "$containers")"
     if [ "$state" = exited ] || [ "$state" = created ] || [ "$state" = dead ]; then
       # Docker refuses removal if a concurrent start put this container back
@@ -147,7 +182,10 @@ jit_reconcile() {
       registry["$repo"]="$(GH_API_BACKGROUND=1 jit_registrations "$repo")" || return 1
     fi
     remote="${registry[$repo]}"
-    registered="$(jq -c --arg name "$name" '[.[] | select(.name == $name)] | last // null' <<< "$remote")" || return 1
+    registered="$(jq -c --arg name "$runner_name" --arg id "$runner_id" '
+      [.[] | select(.name == $name and ($id == "legacy" or $id == "pending" or (.id | tostring) == $id))]
+      | last // null
+    ' <<< "$remote")" || return 1
     if [ -n "$state" ]; then
       JIT_ACTIVE=$((JIT_ACTIVE+1))
       if [ "$(jq -r '.busy // false' <<< "$registered")" = false ]; then
@@ -155,7 +193,9 @@ jit_reconcile() {
       fi
       continue
     fi
-    id="$(jq -r 'select(.status == "offline" and .busy == false) | .id' <<< "$registered")" || return 1
+    # A lost registration response leaves an ambiguous name collision. Only a
+    # returned ID (or a legacy random name) is proof that it is ours to delete.
+    id="$(jq -r --arg owner "$runner_id" 'select($owner != "pending" and .status == "offline" and .busy == false) | .id' <<< "$registered")" || return 1
     if [ -n "$id" ]; then
       GH_API_BACKGROUND=1 gh_api DELETE "/repos/$repo/actions/runners/$id" >/dev/null || return 1
     elif [ "$registered" != null ]; then

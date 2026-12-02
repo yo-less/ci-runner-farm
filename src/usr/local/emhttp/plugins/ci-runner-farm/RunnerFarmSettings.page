@@ -52,6 +52,7 @@ $defaults = [
   'AUTOSCALE'=>'false', 'AUTOSCALE_MIN'=>'2', 'AUTOSCALE_MAX'=>'16', 'AUTOSCALE_MIN_IDLE'=>'2',
   'AUTOSCALE_STEP'=>'2', 'AUTOSCALE_INTERVAL'=>'30', 'AUTOSCALE_IDLE_GRACE'=>'5',
   'GITHUB_ALLOCATION'=>'static', 'JIT_POLL_INTERVAL'=>'30', 'JIT_RUNNER_GROUP_ID'=>'1',
+  'DEPLOY_RULES'=>'',
   'DEPLOY_ENABLED'=>'false',
   'DEPLOY_REPO'=>'yo-less/notenmanager',
   'DEPLOY_BRANCH'=>'main',
@@ -208,6 +209,14 @@ if (!function_exists('crf_sel')) { function crf_sel($cfg,$k,$val,$d=''){ global 
 <form markdown="1" name="ci_runner_farm" method="POST" action="/update.php" target="progressFrame">
 <input type="hidden" name="#file" value="ci-runner-farm/ci-runner-farm.cfg">
 <!-- Preserve the qualified infrastructure opt-in when ordinary settings are saved. -->
+<input type="hidden" name="DEPLOY_ENABLED" value="<?=crf_g($cfg,'DEPLOY_ENABLED') ?>">
+<input type="hidden" name="DEPLOY_REPO" value="<?=crf_g($cfg,'DEPLOY_REPO') ?>">
+<input type="hidden" name="DEPLOY_BRANCH" value="<?=crf_g($cfg,'DEPLOY_BRANCH') ?>">
+<input type="hidden" name="DEPLOY_WORKFLOW" value="<?=crf_g($cfg,'DEPLOY_WORKFLOW') ?>">
+<input type="hidden" name="DEPLOY_PUBLISH_STEP" value="<?=crf_g($cfg,'DEPLOY_PUBLISH_STEP') ?>">
+<input type="hidden" name="DEPLOY_PROJECT" value="<?=crf_g($cfg,'DEPLOY_PROJECT') ?>">
+<input type="hidden" name="DEPLOY_SERVICE" value="<?=crf_g($cfg,'DEPLOY_SERVICE') ?>">
+<input type="hidden" name="DEPLOY_DIRECTORY" value="<?=crf_g($cfg,'DEPLOY_DIRECTORY') ?>">
 <input type="hidden" name="PODMAN_POOL_STORAGE" value="<?= crf_g($cfg,'PODMAN_POOL_STORAGE') ?>">
 <input type="hidden" name="STORAGE_START_GUARD" value="<?= crf_g($cfg,'STORAGE_START_GUARD') ?>">
 <input type="hidden" name="STORAGE_START_MIN_BYTES" value="<?= crf_g($cfg,'STORAGE_START_MIN_BYTES') ?>">
@@ -456,37 +465,13 @@ _(Run jobs as root)_:
 
 ### Automatic deployment
 
-_(Automatic Compose updates)_:
-: <select name="DEPLOY_ENABLED"><option value="false" <?=crf_sel($cfg,'DEPLOY_ENABLED','false')?>>Disabled</option><option value="true" <?=crf_sel($cfg,'DEPLOY_ENABLED','true')?>>Enabled</option></select>
-
-:crf_deploy_enabled_plug:
-> Dynamic GitHub JIT only. One explicit deployment target per farm. Enable only for a trusted repository whose production workflow publishes both latest and sha-commit tags with OCI revision/source labels. The host checks the newest matching workflow and publication step, uses existing host registry credentials, and updates only the named running Compose service. No runner receives the host Docker socket. Enabling reconciles the latest successful current-branch build; the other repositories are unaffected. Disable to prevent new deployments; an update already running is allowed to finish.
-:end
-
-_(Repository)_:
-: <input type="text" name="DEPLOY_REPO" value="<?=crf_g($cfg,'DEPLOY_REPO')?>">
-
-_(Production branch)_:
-: <input type="text" name="DEPLOY_BRANCH" value="<?=crf_g($cfg,'DEPLOY_BRANCH')?>">
-
-_(Workflow filename)_:
-: <input type="text" name="DEPLOY_WORKFLOW" value="<?=crf_g($cfg,'DEPLOY_WORKFLOW')?>">
-
-_(Successful publication step)_:
-: <input type="text" name="DEPLOY_PUBLISH_STEP" value="<?=crf_g($cfg,'DEPLOY_PUBLISH_STEP')?>" style="width:min(100%,36em)">
-
-_(Compose project)_:
-: <input type="text" name="DEPLOY_PROJECT" value="<?=crf_g($cfg,'DEPLOY_PROJECT')?>">
-
-_(Compose service)_:
-: <input type="text" name="DEPLOY_SERVICE" value="<?=crf_g($cfg,'DEPLOY_SERVICE')?>">
-
-_(Compose stack directory)_:
-: <input type="text" name="DEPLOY_DIRECTORY" value="<?=crf_g($cfg,'DEPLOY_DIRECTORY')?>" style="width:min(100%,36em)">
-
-:crf_deploy_target_plug:
-> The configured project and service must identify exactly one running container whose Compose working directory matches this path. Its existing Compose files (including overrides) are reused. The service must reference ghcr.io/OWNER/REPOSITORY:latest and provide a health check. Failed recreations are not retried automatically for the same workflow attempt; investigate them in Fleet before updating manually. The farm never deletes data or attempts a database rollback.
-:end
+<div id="crfs-deploy-editor">
+  <p class="crf-muted">Choose trusted production workflows and running Compose services. Deployments are serialized; each target has its own journal and health verification. Apply saves the list. New targets are disabled until explicitly enabled.</p>
+  <input type="hidden" name="DEPLOY_RULES" id="crfs-deploy-rules" value="<?=crf_g($cfg,'DEPLOY_RULES')?>">
+  <div id="crfs-deploy-list"></div>
+  <div class="crfs-deploy-add"><select id="crfs-deploy-preset" aria-label="Deployment preset"><option value="custom">Custom target</option><option value="notenmanager">Notenmanager</option><option value="compass">Compass</option><option value="atlas">Atlas Current</option></select><button type="button" class="crf-control" id="crfs-deploy-add">Add deployment target</button></div>
+  <p id="crfs-deploy-error" role="status" class="crf-muted"></p>
+</div>
 
 ### Runner image
 
@@ -750,6 +735,7 @@ const CRF_DEFAULTS = <?=crf_json($defaults)?>;
 // nothing is written to flash until the user clicks Apply.
 function crfResetDefaults(){
   for (const k in CRF_DEFAULTS){ const el=document.getElementsByName(k)[0]; if(el) el.value=CRF_DEFAULTS[k]; }
+  window.crfResetDeploymentEditor?.();
   crfProviderChange(); crfImgSrc();
   // programmatic .value changes fire no input event, so nudge the advisory
   // listeners (Min>Max, memory envelope) to re-evaluate against the reset values.
@@ -857,7 +843,7 @@ function crfFieldVisible(name,on){
 function crfProviderChange(){
   const sel=document.getElementsByName('CI_PROVIDER')[0], provider=sel&&sel.value==='gitlab'?'gitlab':'github';
   document.querySelectorAll('[data-provider]').forEach(el=>{el.style.display=el.dataset.provider===provider?'':'none';});
-  ['GH_SCOPE','GH_OWNER','GH_REPOS','RUNNER_GROUP','GH_APP_ID','GH_APP_INSTALLATION_ID','RUNNER_LABELS','RUN_AS_ROOT','WORK_TMPFS_SIZE','CPU_PINNING','CPU_PINNING_WHOLE_CORES','DEPLOY_ENABLED','DEPLOY_REPO','DEPLOY_BRANCH','DEPLOY_WORKFLOW','DEPLOY_PUBLISH_STEP','DEPLOY_PROJECT','DEPLOY_SERVICE','DEPLOY_DIRECTORY'].forEach(n=>crfFieldVisible(n,provider==='github'));
+  ['GH_SCOPE','GH_OWNER','GH_REPOS','RUNNER_GROUP','GH_APP_ID','GH_APP_INSTALLATION_ID','RUNNER_LABELS','RUN_AS_ROOT','WORK_TMPFS_SIZE','CPU_PINNING','CPU_PINNING_WHOLE_CORES'].forEach(n=>crfFieldVisible(n,provider==='github'));
   ['GITLAB_URL','GITLAB_RUNNER_IMAGE','GITLAB_PROJECTS','GITLAB_SHUTDOWN_TIMEOUT','GITLAB_ALLOWED_IMAGES','GITLAB_ALLOWED_SERVICES','GITLAB_PULL_POLICY','GITLAB_SHM_SIZE'].forEach(n=>crfFieldVisible(n,provider==='gitlab'));
   const ephemeral=document.getElementsByName('EPHEMERAL')[0], gitlabEphemeral=document.getElementById('crfs-gitlab-ephemeral');
   if(ephemeral)ephemeral.style.display=provider==='github'?'':'none';
@@ -872,6 +858,7 @@ function crfProviderChange(){
   if(!w&&dind){w=document.createElement('div');w.id='crfs-gitlab-docker-warn';w.className='crfs-as-warn';w.textContent='GitLab needs Docker-in-Docker or explicit host docker.sock sharing; Start will reject this configuration.';(dind.closest('dl')||dind.parentElement).after(w);}
   if(w)w.classList.toggle('on',provider==='gitlab'&&dind&&dind.value!=='true'&&sock&&sock.value!=='true');
   crfImgSrc();
+  window.crfSettingsSectionRefresh?.();
 }
 // The default image field is remote-only. GitLab keeps registry auth visible for
 // built-in defaults too because .gitlab-ci.yml image/service overrides can use it;
@@ -949,7 +936,16 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   .crfs-branding input{max-width:100%;margin:0}
   .crfs-branding button{width:auto;margin:0}
   .crfs-branding p{margin:6px 0 0}
-  .crfs-grid{columns:2 400px;column-gap:16px;margin-top:10px}
+  .crfs-grid{margin-top:10px;max-width:100%}
+  .crfs-card[hidden],.crfs-branding[hidden],.crfs-section-nav button[hidden],.crfs-external[hidden],form.crfs-main[hidden]{display:none!important}
+  .crfs-section-nav button[aria-current="true"]{color:var(--crf-accent);border-bottom:2px solid currentColor;font-weight:650}
+  .crfs-deploy-row{border:1px solid var(--crf-edge);border-radius:8px;padding:12px;margin:10px 0}
+  .crfs-deploy-row summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+  .crfs-deploy-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:12px 0}
+  .crfs-deploy-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px}
+  .crfs-deploy-fields input,.crfs-deploy-fields select{width:100%;margin:0;box-sizing:border-box}
+  .crfs-deploy-add{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .crfs-deploy-add select{margin:0}
   .crfs-section-nav{display:flex;flex-wrap:wrap;gap:6px 14px;padding:12px 14px;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-raised)}
   .crfs-section-nav button{appearance:none;min-width:0;width:auto;height:auto;margin:0;padding:4px 0;background:none;color:var(--text-color);border:0;border-bottom:1px solid var(--crf-edge);text-transform:none;letter-spacing:normal;font:inherit;cursor:pointer}
   .crfs-section-nav button:focus-visible{outline:2px solid var(--crf-accent);outline-offset:3px}
@@ -1049,44 +1045,137 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
 });
 </script>
 <script>
-/* Regroup the rendered markdown form (h3 + dl runs) into section cards laid out
-   as a grid, so every setting is visible without scrolling on desktop widths.
-   Runs against the DOM dynamix produced — if the structure ever changes, the
-   guards below just leave the stock vertical layout in place. */
+/* Keep the form mounted: section switching is presentation only. */
 (function(){
   const form=document.forms['ci_runner_farm']; if(!form) return;
   const kids=[...form.children];
   const heads=kids.filter(n=>/^H[2-4]$/.test(n.tagName));
   if(heads.length<2) return;
   const grid=document.createElement('div'); grid.className='crfs-grid';
-  const sections=document.createElement('nav');
-  sections.className='crfs-section-nav';
+  const sections=document.createElement('nav'); sections.className='crfs-section-nav';
   sections.setAttribute('aria-label','Runner Farm settings sections');
+  const external=document.createElement('div'); external.className='crfs-external';
+  form.classList.add('crfs-main');
   let card=null, actions=null;
   kids.forEach(n=>{
     if(n.tagName==='INPUT'&&n.type==='hidden') return;
-    if(/^H[2-4]$/.test(n.tagName)){ card=document.createElement('div'); card.className='crfs-card'; grid.appendChild(card); card.appendChild(n); return; }
-    if(n.querySelector&&n.querySelector('[name="Apply"][type="submit"]')){ actions=n; return; }
-    if(card) card.appendChild(n);
+    if(/^H[2-4]$/.test(n.tagName)){card=document.createElement('div');card.className='crfs-card';grid.appendChild(card);card.appendChild(n);return;}
+    if(n.querySelector&&n.querySelector('[name="Apply"][type="submit"]')){actions=n;return;}
+    if(card)card.appendChild(n);
   });
-  for(const panel of grid.children){
-    const heading=panel.firstElementChild;
-    const jump=document.createElement('button');
-    jump.type='button';
-    jump.textContent=heading.textContent;
-    const category=heading.textContent.trim();
-    if(category==='GitHub'||category==='GitLab') jump.dataset.provider=category.toLowerCase();
-    jump.addEventListener('click',()=>panel.scrollIntoView({block:'start'}));
-    sections.appendChild(jump);
+  const panels=[];
+  const register=(title,panel,provider='',outside=false)=>{
+    const button=document.createElement('button');
+    button.type='button';button.textContent=title;
+    const id='crfs-panel-'+panels.length;
+    panel.id=id;button.setAttribute('aria-controls',id);
+    button.addEventListener('click',()=>select(id));
+    sections.appendChild(button);panels.push({id,panel,button,provider,outside});
+  };
+  const authGroups={
+    GitHub:['crf-github-auth'],
+    GitLab:['crf-gitlab-runner-auth','crf-gitlab-api-auth','crf-gitlab-ca-auth'],
+    'Runner image':['crf-remote-auth']
+  };
+  for(const panel of [...grid.children]){
+    const heading=panel.firstElementChild, title=heading.textContent.trim();
+    for(const id of authGroups[title]||[]){
+      const band=document.getElementById(id);
+      if(band)heading.after(band);
+    }
+    register(title,panel,title==='GitHub'||title==='Automatic deployment'?'github':title==='GitLab'?'gitlab':'');
   }
-  form.appendChild(sections);
+  for(const panel of [...document.querySelectorAll('.crfs-branding')]){
+    const title=panel.querySelector('h2').textContent.trim();
+    external.appendChild(panel);register(title,panel,'',true);
+  }
+  form.before(sections,external);
   form.appendChild(grid);
   if(actions){
-    const bar=document.createElement('div'); bar.className='crfs-actions';
-    actions.querySelectorAll('input').forEach(b=>bar.appendChild(b));
-    actions.remove();
-    form.appendChild(bar);
+    const bar=document.createElement('div');bar.className='crfs-actions';
+    actions.querySelectorAll('button,input').forEach(b=>bar.appendChild(b));
+    actions.remove();form.appendChild(bar);
   }
-  crfProviderChange();
+  let selected='';
+  const provider=()=>form.elements.CI_PROVIDER.value==='gitlab'?'gitlab':'github';
+  function select(id){
+    const available=panels.filter(p=>!p.provider||p.provider===provider());
+    const chosen=available.find(p=>p.id===id)||available[0];
+    if(!chosen)return;
+    selected=chosen.id;
+    for(const p of panels){
+      p.button.hidden=!available.includes(p);
+      p.panel.hidden=p!==chosen;
+      p.button.setAttribute('aria-current',String(p===chosen));
+    }
+    form.hidden=chosen.outside;external.hidden=!chosen.outside;
+  }
+  window.crfSettingsSectionRefresh=()=>select(selected);
+  window.crfSettingsSelectDeployments=()=>select(panels.find(p=>p.button.textContent==='Automatic deployment')?.id);
+  crfProviderChange();select(selected);
+})();
+</script>
+<script>
+(function(){
+  const hidden=document.getElementById('crfs-deploy-rules'), list=document.getElementById('crfs-deploy-list');
+  if(!hidden||!list)return;
+  const form=hidden.form, error=document.getElementById('crfs-deploy-error');
+  const legacy=()=>({enabled:form.elements.DEPLOY_ENABLED.value,repo:form.elements.DEPLOY_REPO.value,branch:form.elements.DEPLOY_BRANCH.value,workflow:form.elements.DEPLOY_WORKFLOW.value,step:form.elements.DEPLOY_PUBLISH_STEP.value,project:form.elements.DEPLOY_PROJECT.value,service:form.elements.DEPLOY_SERVICE.value,directory:form.elements.DEPLOY_DIRECTORY.value,tag:'latest',shaLength:'12'});
+  const preset=(name)=>{
+    const base={enabled:'false',repo:'',branch:'main',workflow:'',step:'',project:'',service:'',directory:'',tag:'latest',shaLength:'12'};
+    if(name==='notenmanager')return {...base,repo:'yo-less/notenmanager',workflow:'build.yml',step:'Publish version, commit and latest',project:'notenmanager',service:'notenmanager',directory:'/mnt/main/docker/compose-files/notenmanager'};
+    if(name==='compass')return {...base,repo:'yo-less/compass',workflow:'image.yml',step:'Build and publish',project:'compass',service:'compass',directory:'/mnt/main/docker/compose-files/compass'};
+    if(name==='atlas')return {...base,repo:'yo-less/atlas',workflow:'build-current.yml',step:'Build and publish Current',project:'atlas-current',service:'',directory:'/mnt/main/docker/compose-files/atlas-current',tag:'current-latest'};
+    return base;
+  };
+  let rules, invalid=false;
+  try{
+    rules=hidden.value?JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(hidden.value),c=>c.charCodeAt(0)))):[legacy()];
+    if(!Array.isArray(rules)||rules.length>20||rules.some(r=>!r||typeof r!=='object'||Array.isArray(r)||!['true','false'].includes(r.enabled)||['repo','branch','workflow','step','project','service','directory','tag','shaLength'].some(k=>typeof r[k]!=='string')))throw Error('invalid list');
+  }catch{rules=[];invalid=true;error.textContent='Saved deployment list is unreadable. Reset to defaults before replacing it.';}
+  const encode=()=>btoa(Array.from(new TextEncoder().encode(JSON.stringify(rules)),b=>String.fromCharCode(b)).join(''));
+  const save=()=>{if(!invalid)hidden.value=encode();};
+  const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow filename'],['step','Publication step'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
+  function render(){
+    list.replaceChildren();
+    for(const [index,rule] of rules.entries()){
+      const row=document.createElement('details');row.className='crfs-deploy-row';
+      const summary=document.createElement('summary');
+      const heading=()=>summary.textContent=(rule.repo||'New deployment')+' · '+(rule.enabled==='true'?'Enabled':'Disabled');
+      heading();row.append(summary);
+      const fieldsBox=document.createElement('div');fieldsBox.className='crfs-deploy-fields';
+      const enabled=document.createElement('label'), toggle=document.createElement('input');
+      toggle.type='checkbox';toggle.checked=rule.enabled==='true';
+      toggle.addEventListener('change',()=>{rule.enabled=String(toggle.checked);heading();save();});
+      enabled.append(toggle,document.createTextNode('Enable automatic deployment'));fieldsBox.append(enabled);
+      for(const [key,label] of fields){
+        const field=document.createElement('label');field.textContent=label;
+        const input=document.createElement(key==='shaLength'?'select':'input');
+        if(key==='shaLength')for(const v of ['7','12','40']){const option=document.createElement('option');option.value=v;option.textContent=v;input.append(option);}
+        else{input.type='text';input.maxLength=1024;}
+        input.value=rule[key]??'';
+        input.addEventListener('input',()=>{rule[key]=input.value;heading();save();});
+        field.append(input);fieldsBox.append(field);
+      }
+      row.append(fieldsBox);
+      const remove=document.createElement('button');remove.type='button';remove.className='crf-control';remove.textContent='Remove target';
+      remove.addEventListener('click',()=>{rules.splice(index,1);save();render();});row.append(remove);
+      list.append(row);
+    }
+  }
+  document.getElementById('crfs-deploy-add').addEventListener('click',()=>{
+    if(invalid||rules.length>=20)return;
+    rules.push(preset(document.getElementById('crfs-deploy-preset').value));save();render();list.lastElementChild.open=true;
+  });
+  form.addEventListener('submit',event=>{
+    if(invalid||rules.some(r=>r.enabled==='true'&&fields.some(([k])=>!r[k]))||
+       new Set(rules.filter(r=>r.enabled==='true').map(r=>r.project+'/'+r.service)).size!==rules.filter(r=>r.enabled==='true').length||
+       encode().length>32768){
+      event.preventDefault();window.crfSettingsSelectDeployments?.();error.textContent='Automatic deployment: check required fields, duplicate targets and configuration size.';return;
+    }
+    save();
+  });
+  window.crfResetDeploymentEditor=()=>{invalid=false;rules=[preset('notenmanager')];error.textContent='';save();render();};
+  render();
 })();
 </script>

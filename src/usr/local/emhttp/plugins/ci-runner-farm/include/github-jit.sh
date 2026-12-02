@@ -382,7 +382,7 @@ jit_daemon() {
       fi
       # Deployment checks run in a separate process/lock. Slow image pulls
       # and health checks must never occupy the scheduler's fleet lock.
-      if [ "$GITHUB_ALLOCATION" = jit ] && [ "${DEPLOY_ENABLED:-false}" = true ] && [ ! -e "$JIT_STATE/drain" ]; then
+      if [ "$GITHUB_ALLOCATION" = jit ] && { [ -n "${DEPLOY_RULES:-}" ] || [ "${DEPLOY_ENABLED:-false}" = true ]; } && [ ! -e "$JIT_STATE/drain" ]; then
         "$0" github-jit-deploy-tick 6>&- >/dev/null 2>&1 &
       fi
       local delay="$JIT_POLL_INTERVAL"

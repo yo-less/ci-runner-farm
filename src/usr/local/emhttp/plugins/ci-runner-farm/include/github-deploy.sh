@@ -1,5 +1,5 @@
 #!/bin/bash
-# Host-only, opt-in deployment of one explicitly configured Compose service.
+# Host-only, opt-in deployment of explicitly configured Compose services.
 # Never accept a command, filesystem path or image name from CI output.
 DEPLOY_STATUS="$RUNDIR/deployment-status.json"
 DEPLOY_HISTORY="$CFGDIR/deployment-last.json"
@@ -7,8 +7,14 @@ DEPLOY_LOCK="$RUNDIR/deployment.lock"
 DEPLOY_POLL="$RUNDIR/deployment-poll"
 
 deploy_rule_id() {
-  printf '%s\0' "$DEPLOY_REPO" "$DEPLOY_BRANCH" "$DEPLOY_WORKFLOW" "$DEPLOY_PUBLISH_STEP" \
-    "$DEPLOY_PROJECT" "$DEPLOY_SERVICE" "$DEPLOY_DIRECTORY" | sha256sum | cut -d' ' -f1
+  {
+    printf '%s\0' "$DEPLOY_REPO" "$DEPLOY_BRANCH" "$DEPLOY_WORKFLOW" "$DEPLOY_PUBLISH_STEP" \
+      "$DEPLOY_PROJECT" "$DEPLOY_SERVICE" "$DEPLOY_DIRECTORY"
+    # Preserve the legacy Notenmanager identity and journal when migrating.
+    if [ "${DEPLOY_TAG:-latest}" != latest ] || [ "${DEPLOY_SHA_LENGTH:-12}" != 12 ]; then
+      printf '%s\0' "${DEPLOY_TAG:-latest}" "${DEPLOY_SHA_LENGTH:-12}"
+    fi
+  } | sha256sum | cut -d' ' -f1
 }
 
 deploy_config_valid() {
@@ -18,6 +24,8 @@ deploy_config_valid() {
   [[ "$DEPLOY_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] &&
   [[ "$DEPLOY_SERVICE" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] &&
   [[ "$DEPLOY_DIRECTORY" = /mnt/* && "$DEPLOY_DIRECTORY" != *$'\n'* && "$DEPLOY_DIRECTORY" != *$'\r'* ]] &&
+  [[ "${DEPLOY_TAG:-latest}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] &&
+  [[ "${DEPLOY_SHA_LENGTH:-12}" =~ ^(7|12|40)$ ]] &&
   [ -n "$DEPLOY_PUBLISH_STEP" ] || return 1
   local repo
   for repo in $GH_REPOS; do
@@ -53,7 +61,7 @@ deploy_notice() {
   fi
 }
 
-deploy_status_json() {
+deploy_single_status_json() {
   if [ "$DEPLOY_ENABLED" != true ]; then printf '{"enabled":false}\n'; return; fi
   local rule last snapshot='{}'
   rule="$(deploy_rule_id)" || return 1
@@ -148,7 +156,7 @@ deploy_target() {
   done
   # Use an array, never eval or interpolate Compose paths into a shell.
   config="$(cd "$stack" && deploy_docker "${DEPLOY_COMPOSE[@]}" config --format json 2>/dev/null)" || return 1
-  jq -e --arg service "$DEPLOY_SERVICE" --arg image "$image:latest" '
+  jq -e --arg service "$DEPLOY_SERVICE" --arg image "$image:${DEPLOY_TAG:-latest}" '
     .services[$service] as $s |
     $s.image==$image and ($s.healthcheck.disable // false)!=true and
     ($s.healthcheck.test[0] // "")!="NONE"
@@ -181,25 +189,22 @@ deploy_update() {
     return 1
   fi
   deploy_notice deploying "Verifying published commit image." || return 1
-  if ! deploy_docker pull "$image:sha-${sha:0:12}" >/dev/null 2>&1 ||
-     ! expected="$(deploy_image_id "$image:sha-${sha:0:12}")" ||
-     ! deploy_docker pull "$image:latest" >/dev/null 2>&1 ||
-     ! latest="$(deploy_image_id "$image:latest")" || [ "$latest" != "$expected" ]; then
+  if ! deploy_docker pull "$image:sha-${sha:0:${DEPLOY_SHA_LENGTH:-12}}" >/dev/null 2>&1 ||
+     ! expected="$(deploy_image_id "$image:sha-${sha:0:${DEPLOY_SHA_LENGTH:-12}}")" ||
+     ! deploy_docker pull "$image:${DEPLOY_TAG:-latest}" >/dev/null 2>&1 ||
+     ! latest="$(deploy_image_id "$image:${DEPLOY_TAG:-latest}")" || [ "$latest" != "$expected" ]; then
     deploy_notice error "Published tags or OCI labels do not match, or the host cannot pull GHCR. No service changed."
     return 1
   fi
   # Reload the settings and credentials before the mutation; disabling the
   # rule, stopping the fleet or changing target while pulling fences deployment.
-  load_cfg
-  reload_secret_files || return 1
-  current_rule="$(deploy_rule_id)" || return 1
-  if ! deploy_active || [ "$current_rule" != "$rule" ] || ! jit_daemon_running ||
+  if ! deploy_rule_still_enabled "$rule" || ! jit_daemon_running ||
      ! deploy_head_matches "$sha"; then
     deploy_notice monitoring "Production branch or deployment configuration changed. No service changed."
     return 0
   fi
   # Re-inspect to protect against a manual stop or target reconfiguration.
-  if ! deploy_target 2>/dev/null || [ "$(deploy_image_id "$image:latest")" != "$expected" ]; then
+  if ! deploy_target 2>/dev/null || [ "$(deploy_image_id "$image:${DEPLOY_TAG:-latest}")" != "$expected" ]; then
     deploy_notice error "Target or local latest image changed during verification. No service changed."
     return 1
   fi
@@ -273,5 +278,102 @@ deploy_tick_locked() {
 
 deploy_tick() {
   # Separate lock from fleet scheduling; no overlapping host deployments.
-  (flock -n 7 || exit 0; deploy_tick_locked) 7>"$DEPLOY_LOCK"
+  (flock -n 7 || exit 0; deploy_each_rule deploy_tick_locked) 7>"$DEPLOY_LOCK"
+}
+
+# Rules are stored as base64 JSON (never sourced or eval'd). All values
+# remain strings to avoid shell arithmetic injection and INI quoting issues.
+deploy_rules_json() {
+  if [ -z "${DEPLOY_RULES:-}" ]; then
+    jq -cn --arg enabled "$DEPLOY_ENABLED" --arg repo "$DEPLOY_REPO" \
+      --arg branch "$DEPLOY_BRANCH" --arg workflow "$DEPLOY_WORKFLOW" \
+      --arg step "$DEPLOY_PUBLISH_STEP" --arg project "$DEPLOY_PROJECT" \
+      --arg service "$DEPLOY_SERVICE" --arg directory "$DEPLOY_DIRECTORY" \
+      '[{enabled:$enabled,repo:$repo,branch:$branch,workflow:$workflow,step:$step,project:$project,service:$service,directory:$directory,tag:"latest",shaLength:"12"}]'
+    return
+  fi
+  [ "${#DEPLOY_RULES}" -le 32768 ] || return 1
+  printf '%s' "$DEPLOY_RULES" | base64 -d | jq -sce '
+    if length!=1 then error("invalid deployment encoding") else .[0] end |
+    if type!="array" or length>20 then error("invalid deployment list")
+    elif any(.[]; type!="object" or
+      ([.enabled,.repo,.branch,.workflow,.step,.project,.service,.directory,.tag,.shaLength] |
+       any(.[]; if type!="string" then true else length>1024 or (explode|any(.<32)) end)) or
+      (.enabled!="true" and .enabled!="false")) then error("invalid deployment rule")
+    elif ([.[] | select(.enabled=="true") | [.project,.service]] | length) !=
+         ([.[] | select(.enabled=="true") | [.project,.service]] | unique | length) then error("duplicate enabled target")
+    else . end'
+}
+
+deploy_bind_rule() {
+  local row="$1"
+  DEPLOY_ENABLED="$(jq -er '.enabled' <<<"$row")" &&
+  DEPLOY_REPO="$(jq -er '.repo' <<<"$row")" &&
+  DEPLOY_BRANCH="$(jq -er '.branch' <<<"$row")" &&
+  DEPLOY_WORKFLOW="$(jq -er '.workflow' <<<"$row")" &&
+  DEPLOY_PUBLISH_STEP="$(jq -er '.step' <<<"$row")" &&
+  DEPLOY_PROJECT="$(jq -er '.project' <<<"$row")" &&
+  DEPLOY_SERVICE="$(jq -er '.service' <<<"$row")" &&
+  DEPLOY_DIRECTORY="$(jq -er '.directory' <<<"$row")" &&
+  DEPLOY_TAG="$(jq -er '.tag' <<<"$row")" &&
+  DEPLOY_SHA_LENGTH="$(jq -er '.shaLength' <<<"$row")"
+}
+
+deploy_rule_still_enabled() (
+  local wanted="$1" rows row
+  # The reload runs in a subshell: never clobber the active rule's values.
+  load_cfg
+  reload_secret_files || return 1
+  rows="$(deploy_rules_json)" || return 1
+  while IFS= read -r row; do
+    deploy_bind_rule "$row" || return 1
+    if deploy_active && deploy_config_valid && [ "$(deploy_rule_id)" = "$wanted" ]; then
+      return 0
+    fi
+  done < <(jq -c '.[]' <<<"$rows")
+  return 1
+)
+
+deploy_each_rule() {
+  local callback="$1" rows row failed=0
+  # Keep the legacy state paths until the user applies the new list.
+  if [ -z "${DEPLOY_RULES:-}" ]; then "$callback"; return; fi
+  rows="$(deploy_rules_json)" || return 1
+  while IFS= read -r row; do
+    (
+      deploy_bind_rule "$row" || exit 1
+      [ "$DEPLOY_ENABLED" = true ] || exit 0
+      local identity
+      identity="$(deploy_rule_id)" || exit 1
+      [[ "$identity" =~ ^[a-f0-9]{64}$ ]] || exit 1
+      DEPLOY_STATUS="$RUNDIR/deployment-status.$identity.json"
+      DEPLOY_POLL="$RUNDIR/deployment-poll.$identity"
+      DEPLOY_HISTORY="$CFGDIR/deployment-last.$identity.json"
+      # Copy the old journal once, only when its identity matches, so a failed
+      # attempt cannot be replayed merely by installing the multi-target UI.
+      if [ "$callback" = deploy_tick_locked ] && [ ! -e "$DEPLOY_HISTORY" ] &&
+         [ -e "$CFGDIR/deployment-last.json" ]; then
+        local legacy
+        legacy="$(jq -er '.rule' "$CFGDIR/deployment-last.json")" || exit 1
+        if [ "$legacy" = "$identity" ]; then
+          local tmp
+          tmp="$(mktemp "$CFGDIR/.deployment-migrate.XXXXXX")" || exit 1
+          cp -- "$CFGDIR/deployment-last.json" "$tmp" && mv -- "$tmp" "$DEPLOY_HISTORY" && sync -f "$CFGDIR" || { rm -f -- "$tmp"; exit 1; }
+        fi
+      fi
+      "$callback"
+    ) || failed=1
+  done < <(jq -c '.[]' <<<"$rows")
+  return "$failed"
+}
+
+deploy_status_json() {
+  if [ -z "${DEPLOY_RULES:-}" ]; then deploy_single_status_json; return; fi
+  local output
+  if ! deploy_rules_json >/dev/null; then
+    printf '{"enabled":true,"targets":[{"enabled":true,"repository":"Configuration","state":"error","message":"Invalid or duplicate deployment rules. Review Settings."}]}\n'
+    return
+  fi
+  output="$(deploy_each_rule deploy_single_status_json)" || return 1
+  jq -cs '{enabled:(length>0),targets:.}' <<<"$output"
 }

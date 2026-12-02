@@ -27,13 +27,14 @@ provider's credentials and runtime.
 
 ## Arcon: automatic Compose deployment
 
-In Dynamic GitHub JIT mode, Settings → Automatic deployment configures one
-explicit production service. Notenmanager's repository, workflow, publication
-step and stack directory are prefilled; deployment is disabled until enabled.
+In Dynamic GitHub JIT mode, Settings → Automatic deployment configures multiple explicit production services. Notenmanager, Compass and
+Atlas Current presets are available; existing single-target settings migrate
+on Apply. New targets are disabled until enabled. Custom production tags and
+7, 12 or 40 character commit tags are supported. Each target has its own journal.
 The host polls GitHub about once a minute while the JIT scheduler is running.
 It considers only the newest push/manual run for the configured workflow and
 branch, requires a successful publication step on an Arcon self-hosted runner,
-and verifies the current branch commit and both GHCR image tags. The published
+and verifies the current branch commit and both configured GHCR image tags. The published
 image must carry OCI revision/source labels and a health check.
 
 The target must already be running, with a matching Compose project, service,

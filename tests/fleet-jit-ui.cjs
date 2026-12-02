@@ -128,6 +128,7 @@ async function main() {
   assert.equal(runner.title, 'compass-1');
   assert.equal(runner.children[0].textContent, '1');
   assert.match(runner.children[0].className, /crf-jit-runner-number/);
+  assert.match(source, /\.crf-jit-tag\.crf-jit-runner-number\{[^}]*background:var\(--arcon-healthy,var\(--crf-info\)\);color:var\(--background-color-1/);
   assert.equal(runner.children[0]['aria-label'], 'Runner 1');
   assert.equal(runner.children[1].textContent, 'owner/compass');
   assert.equal(get('crf-jit-workers').children[1].children[0].textContent, 'Slot 2');

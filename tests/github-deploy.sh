@@ -126,3 +126,24 @@ old_id="sha256:$(printf 'b%.0s' {1..64})"
 if MOCK_UP_FAIL=1 deploy_update; then exit 1; fi
 jq -e '.key=="22/1" and .result=="failed"' "$DEPLOY_HISTORY" >/dev/null
 printf '%s\n' 'github-deploy: matching image, compose override, service-only update, health verification and failed mutation passed'
+
+# Multi-target rules preserve legacy identity, use independent journals,
+# and keep running later rules if an earlier target fails.
+DEPLOY_RULES="$(jq -cn '[
+{enabled:"true",repo:"yo-less/notenmanager",branch:"main",workflow:"build.yml",step:"Publish version, commit and latest",project:"notenmanager",service:"notenmanager",directory:"/mnt/main/docker/compose-files/notenmanager",tag:"latest",shaLength:"12"},
+{enabled:"true",repo:"yo-less/atlas",branch:"main",workflow:"build-current.yml",step:"Build and publish Current",project:"atlas-current",service:"current",directory:"/mnt/main/docker/compose-files/atlas-current",tag:"current-latest",shaLength:"12"},
+{enabled:"false",repo:"yo-less/compass",branch:"main",workflow:"image.yml",step:"Build and publish",project:"compass",service:"compass",directory:"/mnt/main/docker/compose-files/compass",tag:"latest",shaLength:"12"}]' | base64 -w0)"
+GH_REPOS="yo-less/notenmanager yo-less/atlas yo-less/compass"
+deploy_rules_json | jq -e 'length==3' >/dev/null
+visit_rule(){
+  printf '%s %s %s\n' "$DEPLOY_REPO" "$DEPLOY_TAG" "$DEPLOY_HISTORY" >>"$temp/visited"
+  [ "$DEPLOY_REPO" != yo-less/notenmanager ]
+}
+if deploy_each_rule visit_rule; then exit 1; fi
+[ "$(wc -l <"$temp/visited")" = 2 ]
+grep -q "yo-less/atlas current-latest $CFGDIR/deployment-last\\." "$temp/visited"
+deploy_status_json | jq -e '.enabled and (.targets|length)==2' >/dev/null
+if DEPLOY_RULES=garbage deploy_rules_json >/dev/null 2>&1; then exit 1; fi
+dup="$(deploy_rules_json | jq -c '.[0] as $r | .+[$r]' | base64 -w0)"
+if DEPLOY_RULES="$dup" deploy_rules_json >/dev/null 2>&1; then exit 1; fi
+printf '%s\n' 'github-deploy: multi-target isolation, disabled target and duplicate validation passed'

@@ -23,19 +23,16 @@ Cond="(preg_match('/DASHBOARD_WIDGET_ENABLE\s*=\s*[\x22\x27]false[\x22\x27]/', @
   .crfw-v{font-size:1.9rem;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
   .crfw-l{font-size:1.1rem;opacity:.78;margin-top:3px}
   .crfw-busy{color:#e0a53b}
-  .crfw-idle{color:#63a659}
+  .crfw-idle{color:#527cef}
   .crfw-head{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:12px;background:var(--crfw-surface);box-shadow:inset 3px 0 var(--crfw-accent);font-size:1.25rem}
-  .crfw-mark{position:relative;width:24px;aspect-ratio:1;flex:none;overflow:hidden;border-radius:4px;background:#101317}
-  .crfw-mark img{position:absolute;width:480%;height:auto;max-width:none;left:-47%;top:-30%}
   .crfw-dot{width:9px;height:9px;border-radius:50%;background:#8a8a8a}
-  .crfw-dot.on{background:#63a659}
+  .crfw-dot.on{background:#527cef}
   .crfw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:1.15rem}
   .crfw-foot a{margin-left:auto}
 </style>
 
 <div class="crfw-wrap">
   <div class="crfw-head">
-    <span class="crfw-mark" aria-hidden="true"><img src="/plugins/ci-runner-farm/assets/arcon-fold.png" alt=""></span>
     <span class="crfw-dot" id="crfw-dot"></span>
     <strong id="crfw-state">Connecting…</strong>
   </div>

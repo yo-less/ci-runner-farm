@@ -38,6 +38,7 @@ const replies = [
     active: 1,
     queued: 0,
     reason: 'Waiting for a matching GitHub job',
+    updated: 1775037600,
     workers: [{
       repository: 'owner/compass', name: 'compass-1', phase: 'Running job',
       job: 'Build image', step: 'Build layers', job_started: jobStarted
@@ -93,6 +94,8 @@ async function main() {
   assert.equal(requests, 2);
   assert.equal(get('crf-warn').style.display, 'none');
   assert.equal(get('crf-jit').dataset.severity, '');
+  assert.equal(get('crf-log-poll').style.display, '');
+  assert.equal(get('crf-log-poll-time').dateTime, new Date(1775037600 * 1000).toISOString());
   assert.match(get('crf-jit').children[1].textContent, /Waiting for a matching GitHub job/);
   assert.equal(get('crf-jit-execution').style.display, '');
   const [runner, status, task, timer] = get('crf-jit-workers').children[0].children;

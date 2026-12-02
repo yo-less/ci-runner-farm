@@ -77,6 +77,10 @@ Tag="server"
     <h2>Activity</h2>
     <uui-button variant="outline" size="xs" onclick="crfCopyFrom('crf-log',this)">Copy</uui-button>
   </div>
+  <div id="crf-log-poll" class="crf-log-poll" style="display:none">
+    <time id="crf-log-poll-time"></time><span>Latest scheduler update</span>
+  </div>
+  <p id="crf-log-legacy" class="crf-muted crf-log-legacy" style="display:none">Older entries were recorded without timestamps.</p>
   <div id="crf-log" class="crf-console-body"><span class="crf-muted">Waiting for fleet activity…</span></div>
 </div>
 <details id="crf-jit-action-log" style="display:none">
@@ -110,6 +114,9 @@ Tag="server"
   .crf-fleet-activity .crf-console{border:0;border-radius:0}
   .crf-fleet-activity .crf-console-head{background:none;border-bottom:1px solid var(--crf-edge);padding:0 0 10px}
   .crf-fleet-activity .crf-console-body{background:none;padding:10px 0}
+  .crf-log-poll{display:grid;grid-template-columns:8ch minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--crf-edge);color:var(--alt-text-color);font-size:12px}
+  .crf-log-poll time{font-variant-numeric:tabular-nums;color:var(--crf-ok)}
+  .crf-log-legacy{margin:8px 0 0;font-size:12px}
   .crf-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:6px 0 8px}
   .crf-stat-inner{display:flex;flex-direction:column;gap:2px;padding:0}
   uui-card-wrapper.crf-stat:not(:defined){background:var(--shade-bg-color,var(--table-header-background-color));border:1px solid var(--border-color);border-radius:6px;display:block;padding:10px 14px}
@@ -223,6 +230,7 @@ function crfFarmLog(){
     if((crfUserLog&&!d.history)||!d.log) return;
     const el=document.getElementById('crf-log');
     el.classList.toggle('crf-log-timeline',!!d.history);
+    document.getElementById('crf-log-legacy').style.display=d.history&&d.legacy?'':'none';
     const follow=el.scrollHeight-el.scrollTop-el.clientHeight<24;
     const html=crfColorize(d.log,d.history);
     if(el.innerHTML!==html){ el.innerHTML=html; if(follow) el.scrollTop=el.scrollHeight; }
@@ -466,6 +474,14 @@ function crfRefresh(){
     const jit=document.getElementById('crf-jit');
     const dynamic=d.github_allocation==='jit';
     jit.dataset.layout=dynamic?'jit':'static';
+    const observed=dynamic&&Number(d.jit?.updated)>0 ? new Date(Number(d.jit.updated)*1000) : null;
+    const activityTime=document.getElementById('crf-log-poll-time');
+    const hasTime=observed&&Number.isFinite(observed.getTime());
+    document.getElementById('crf-log-poll').style.display=hasTime?'':'none';
+    if(hasTime){
+      activityTime.dateTime=observed.toISOString();
+      activityTime.textContent=observed.toLocaleTimeString('en-GB');
+    }
     jit.style.display=dynamic?'block':'none';
     for (const id of ['crf-stats','crf-recommendations','crf-static-bays','crf-static-scale']) {
       document.getElementById(id).style.display=dynamic?'none':'';

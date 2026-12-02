@@ -18,7 +18,7 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
 }
 ?>
 <style>
-  :root{--crf-ok:#4caf50;--crf-busy:var(--brand-orange,#ff8c2f);--crf-err:var(--brand-red,#e22828);--crf-info:var(--link-text-color,#29b6f6)}
+  :root{--crf-ok:#527cef;--crf-busy:#9a68e4;--crf-err:#d94f68;--crf-info:#3ab8ea}
   :root{
     --crf-accent:#527cef;
     --crf-surface:color-mix(in srgb,var(--background-color,#17191e) 95%,var(--crf-accent));
@@ -27,18 +27,15 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
     --crf-radius:14px;
   }
   .crf-muted{color:var(--alt-text-color)}
-  .crf-brand{
-    width:min(248px,100%);aspect-ratio:4;overflow:hidden;
-    margin:6px 0 15px;border-radius:var(--crf-radius);background:#101317;
-  }
-  .crf-brand img{display:block;width:100%;height:100%;object-fit:cover}
   #displaybox.crf-shell{
     --crf-surface:#14191e;--crf-raised:#1a2229;--crf-edge:#39444d;
-    --crf-accent:#64d5c6;--crf-ok:#78e1b5;--crf-err:#ff8484;--crf-busy:#f4c77c;
+    --crf-accent:#00d9f4;--crf-ok:#81a9ff;--crf-err:#ff8ca1;--crf-busy:#c294ff;
+    --crf-info:#73d9ff;--link-text-color:#81a9ff;--brand-orange:#9263ea;
+    --uui-color-selected:#6451b5;--uui-color-selected-contrast:#fff;
     --text-color:#eff4f4;--alt-text-color:#a4b3ba;--border-color:#39444d;
     --background-color:#101419;--shade-bg-color:#14191e;
     display:grid;grid-template-columns:clamp(150px,15vw,230px) minmax(0,1fr);
-    align-items:start;background:#101419;color:var(--text-color);min-height:70vh;
+    align-items:start;background:#101419;color:var(--text-color);min-height:70vh;min-width:0;max-width:100%;box-sizing:border-box;
     font-family:system-ui,-apple-system,sans-serif;
   }
   #displaybox.crf-shell>.tabs{
@@ -53,13 +50,12 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
     background:transparent;color:var(--alt-text-color);font:inherit;letter-spacing:normal;text-transform:none;
   }
   #displaybox.crf-shell>.tabs [role="tab"][aria-selected="true"]{
-    color:var(--text-color);border-color:#315851;background:#19332f;
+    color:var(--text-color);border-color:#545192;background:#282746;
   }
   #displaybox.crf-shell>[role="tabpanel"]{
     grid-row:1;grid-column:2;min-width:0;width:auto;margin:0;
     padding:clamp(14px,2.4vw,36px);background:#101419;color:var(--text-color);
   }
-  #displaybox.crf-shell .crf-brand{margin:0 0 16px}
   @media(max-width:720px){
     #displaybox.crf-shell{grid-template-columns:minmax(0,1fr)}
     #displaybox.crf-shell>.tabs{grid-row:1;border-inline-end:0;border-bottom:1px solid var(--crf-edge)}
@@ -101,15 +97,6 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   const nav = panel?.querySelector(':scope > .tabs');
   if (!nav?.querySelector('[role="tab"]')) return;
   panel.classList.add('crf-shell');
-  const brand = document.createElement('a');
-  brand.className = 'crf-brand';
-  brand.href = '/RunnerFarm';
-  brand.style.display = 'block';
-  const image = document.createElement('img');
-  image.src = '/plugins/ci-runner-farm/assets/arcon-fold.png';
-  image.alt = 'Arcon';
-  brand.append(image);
-  nav.prepend(brand);
 })();
 const CRF_CSRF_FALLBACK = <?=crf_json($crf_csrf, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
 const CRF_URL  = "/plugins/ci-runner-farm/include/exec.php";

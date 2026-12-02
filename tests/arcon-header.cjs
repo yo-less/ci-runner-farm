@@ -14,6 +14,8 @@ function fixture() {
   };
   const link = {
     href: 'https://unraid.net',
+    isConnected: true,
+    background: 'rgb(240, 240, 240)',
     querySelector(selector) {
       return selector === 'img,svg' ? original : replacement;
     },
@@ -31,28 +33,36 @@ function fixture() {
 const boot = fixture();
 const mounted = fixture();
 const component = {shadowRoot: null};
-let upgraded;
+let upgraded, themeChanged;
 boot.root.querySelector = selector => {
   if (selector === 'unraid-header') return component;
   return boot.link.href === 'https://unraid.net' ? boot.link : null;
 };
 vm.runInNewContext(source, {
   document: {getElementById: () => boot.root},
+  getComputedStyle: node => ({backgroundColor: node.background}),
+  matchMedia: () => ({matches:false, addEventListener(_type, callback) { themeChanged = callback; }}),
   Image: class {
     dataset = {};
     style = {};
     complete = true;
     naturalWidth = 2172;
     addEventListener() {}
+    getAttribute(name) { return this[name]; }
   },
   MutationObserver: class { observe() {} },
   customElements: {whenDefined: () => ({then(callback) { upgraded = callback; }})}
 });
 assert.equal(boot.link.href, '/RunnerFarm');
-assert.equal(boot.image().src, '/plugins/ci-runner-farm/assets/arcon-fold.png');
+assert.equal(boot.image().src, '/plugins/ci-runner-farm/assets/arcon-fold-light.svg');
+assert.match(boot.image().style.cssText, /width:184px/);
 component.shadowRoot = mounted.root;
+mounted.link.background = 'rgb(20, 23, 30)';
 upgraded();
 assert.equal(mounted.link.href, '/RunnerFarm');
 assert.equal(mounted.link['aria-label'], 'Arcon Runner Farm');
+assert.equal(mounted.image().src, '/plugins/ci-runner-farm/assets/arcon-fold-dark.svg');
+mounted.link.background = 'rgb(240, 240, 240)';
+themeChanged();
 assert.equal(mounted.image().src, boot.image().src);
-console.log('Arcon branding replaces the native boot and mounted header logos');
+console.log('Arcon header swaps sharp vector logos on light, dark and changed backgrounds');

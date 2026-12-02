@@ -57,7 +57,8 @@ jobs:
           grep -Fx './include/github-jit-entrypoint.sh' package-files.txt
           grep -Fx './RunnerFarmHeader.page' package-files.txt
           grep -Fx './assets/arcon-header.js' package-files.txt
-          grep -Fx './assets/arcon-fold.png' package-files.txt
+          grep -Fx './assets/arcon-fold-light.svg' package-files.txt
+          grep -Fx './assets/arcon-fold-dark.svg' package-files.txt
           mkdir release-assets
           mv ci-runner-farm.plg release-assets/
           mv ci-runner-farm.tgz "release-assets/$package"

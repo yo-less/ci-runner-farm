@@ -36,8 +36,9 @@ jobs:
           for script in src/usr/local/emhttp/plugins/ci-runner-farm/include/github-jit*.sh; do
             bash -n "$script"
           done
-          php -l src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarmFleet.page
-          php -l src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarmSettings.page
+          for page in src/usr/local/emhttp/plugins/ci-runner-farm/RunnerFarm*.page; do
+            php -l "$page"
+          done
 
           export DATE="$(git show -s --format=%ct HEAD | date -u -f <(sed 's/^/@/') +%Y.%m.%d.%H%M)"
           INTERNAL_VERSION="${GITHUB_REF_NAME#v}" BUILD_NUMBER=0 bash build-plg.sh

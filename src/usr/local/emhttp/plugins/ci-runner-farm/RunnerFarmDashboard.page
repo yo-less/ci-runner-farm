@@ -17,17 +17,17 @@ Cond="(preg_match('/DASHBOARD_WIDGET_ENABLE\s*=\s*[\x22\x27]false[\x22\x27]/', @
  * the webGUI login, so no per-runner repo/branch/job detail is broadcast. */
 ?>
 <style>
-  .crfw-wrap{display:flex;flex-direction:column;gap:8px;padding:2px}
-  .crfw-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-  .crfw-tile{border:1px solid var(--border-color,#33383d);border-radius:8px;padding:8px 10px;text-align:center}
-  .crfw-v{font-size:1.9rem;font-weight:600;line-height:1.1}
-  .crfw-l{font-size:1.1rem;opacity:.72;text-transform:uppercase;letter-spacing:.04em}
+  .crfw-wrap{--crfw-accent:#527cef;--crfw-edge:color-mix(in srgb,var(--border-color,#42464e) 78%,var(--crfw-accent));--crfw-surface:color-mix(in srgb,var(--background-color,#17191e) 95%,var(--crfw-accent));display:grid;gap:10px;padding:4px}
+  .crfw-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .crfw-tile{border:1px solid var(--crfw-edge);border-radius:12px;background:var(--crfw-surface);padding:10px;text-align:start}
+  .crfw-v{font-size:1.9rem;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+  .crfw-l{font-size:1.1rem;opacity:.78;margin-top:3px}
   .crfw-busy{color:#e0a53b}
   .crfw-idle{color:#63a659}
   .crfw-head{display:flex;align-items:center;gap:8px;font-size:1.25rem}
   .crfw-dot{width:9px;height:9px;border-radius:50%;background:#8a8a8a}
   .crfw-dot.on{background:#63a659}
-  .crfw-foot{font-size:1.15rem;opacity:.7}
+  .crfw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:1.15rem}
   .crfw-foot a{margin-left:auto}
 </style>
 
@@ -41,9 +41,9 @@ Cond="(preg_match('/DASHBOARD_WIDGET_ENABLE\s*=\s*[\x22\x27]false[\x22\x27]/', @
     <div class="crfw-tile"><div class="crfw-v crfw-busy" id="crfw-busy">&ndash;</div><div class="crfw-l">Busy</div></div>
     <div class="crfw-tile"><div class="crfw-v crfw-idle" id="crfw-idle">&ndash;</div><div class="crfw-l">Idle</div></div>
   </div>
-  <div class="crfw-foot" style="display:flex">
+  <div class="crfw-foot">
     <span id="crfw-meta">&nbsp;</span>
-    <a href="/Utilities/RunnerFarm">Manage ›</a>
+    <a href="/RunnerFarm">Open Fleet ›</a>
   </div>
 </div>
 

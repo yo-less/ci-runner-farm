@@ -15,6 +15,7 @@ class Element {
   }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  setAttribute(name, value) { this[name] = value; }
 }
 
 const elements = new Map();
@@ -92,6 +93,11 @@ async function main() {
     ['owner/compass', 'Build image', 'Build layers']);
   const timer = get('crf-jit-workers').children[0].children[0].children[1];
   assert.equal(timer.textContent, '1m 2s');
+  const meter = get('crf-jit').children[2];
+  assert.equal(meter['aria-hidden'], 'true');
+  assert.equal(meter.children.length, 4);
+  assert.equal(meter.children.filter(segment => segment.className === 'crf-jit-used').length, 1);
+  assert.equal(get('crf-jit-workers').children[0].dataset.state, 'running');
   now += 1000;
   context.crfUpdateJitTimers();
   assert.equal(timer.textContent, '1m 3s');

@@ -858,31 +858,29 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
 </script>
 
 <style>
-  .crfs-grid{columns:3 300px;column-gap:8px;margin-top:0}
-  @media(max-width:1500px){.crfs-grid{columns:2 300px}}
-  @media(max-width:980px){.crfs-grid{columns:1}}
-  .crfs-card{background:var(--shade-bg-color,transparent);border:1px solid var(--border-color);border-radius:6px;padding:2px 14px 8px;break-inside:avoid;margin:0 0 8px;display:inline-block;width:100%;box-sizing:border-box}
-  .crfs-card h3{margin:8px 0 4px;padding:0;font-size:13px;border:none}
-  .crfs-card dl{margin:0!important;padding:2px 0!important;display:flex;align-items:center;gap:10px;background:none!important}
-  .crfs-card dt{float:none!important;width:44%!important;min-width:110px;text-align:right;font-size:12px;margin:0!important;padding:0!important;background:none!important}
-  .crfs-card dd{float:none!important;flex:1;width:auto!important;margin:0!important;padding:0!important;background:none!important}
-  .crfs-card dd input[type=text],.crfs-card dd input[type=url],.crfs-card dd input[type=number],.crfs-card dd select{width:100%!important;max-width:none!important;font-size:12px;padding:3px 6px;margin:0}
-  .crfs-actions{display:flex;gap:8px;justify-content:flex-end;padding:4px 0 2px}
+  .crfs-grid{columns:2 400px;column-gap:14px;margin-top:8px}
+  .crfs-card{background:var(--crf-surface);border:1px solid var(--crf-edge);border-radius:var(--crf-radius);padding:14px 16px;break-inside:avoid;margin:0 0 14px;display:inline-block;width:100%;box-sizing:border-box}
+  .crfs-card h3{margin:0 0 10px;padding:0 0 9px;font-size:16px;border:0;border-bottom:1px solid var(--crf-edge)}
+  .crfs-card dl{margin:0!important;padding:6px 0!important;display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;background:none!important}
+  .crfs-card dt{float:none!important;flex:1 1 10rem;width:auto!important;min-width:0;text-align:start;font-size:13px;margin:0!important;padding:0!important;background:none!important}
+  .crfs-card dd{float:none!important;flex:1 1 10rem;width:auto!important;min-width:0;margin:0!important;padding:0!important;background:none!important}
+  .crfs-card dd input[type=text],.crfs-card dd input[type=url],.crfs-card dd input[type=number],.crfs-card dd select{width:100%!important;max-width:none!important;font-size:13px;padding:5px 8px;margin:0;box-sizing:border-box}
+  .crfs-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:10px 12px;background:var(--crf-raised);border:1px solid var(--crf-edge);border-radius:var(--crf-radius)}
   .crfs-actions input{width:auto!important;margin:0!important}
-  .crfs-tokband{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border:1px solid var(--border-color);border-radius:6px;background:var(--shade-bg-color,transparent);padding:10px 14px;margin:6px 0 8px}
+  .crfs-tokband{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-surface);padding:14px 16px;margin:6px 0 12px}
   .crfs-tokband-missing{border-color:var(--crf-err);background:color-mix(in srgb,var(--crf-err) 8%,var(--background-color))}
-  .crfs-tok-status{display:flex;align-items:center;gap:12px;min-width:260px}
+  .crfs-tok-status{display:flex;align-items:center;gap:12px;min-width:0;overflow-wrap:anywhere}
   .crfs-tok-text{display:flex;flex-direction:column;gap:2px}
   .crfs-tok-text strong{font-size:13px;color:var(--text-color)}
   .crfs-tok-sub{font-size:11px;color:var(--alt-text-color)}
   .crfs-pat-note{flex:0 0 100%;font-size:11px;color:var(--alt-text-color);margin-top:6px;line-height:1.4}
-  .crfs-tok-input{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+  .crfs-tok-input{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;max-width:100%}
   .crfs-pat-step{display:flex;flex-direction:column;gap:4px}
   .crfs-pat-step-label{font-size:11px;font-weight:600;color:var(--text-color)}
   .crfs-pat-actions{display:inline-flex;align-items:center;gap:8px;max-width:100%}
   .crfs-pat-actions select{width:210px;max-width:100%;font-size:12px}
   .crfs-pat-save{display:inline-flex;align-items:center;gap:8px;max-width:100%}
-  .crfs-tok-input input[type=password]{width:24em;font-size:12px;padding-right:26px!important;box-sizing:border-box}
+  .crfs-tok-input input[type=password]{width:min(24em,100%);font-size:12px;padding-right:26px!important;box-sizing:border-box}
   .crfs-field{position:relative;display:inline-flex;align-items:center}
   button.crfs-fx{position:absolute;right:4px;border:none!important;background:none!important;box-shadow:none!important;outline:none;width:auto!important;min-width:0!important;height:auto!important;color:var(--alt-text-color)!important;font-size:16px;line-height:1;cursor:pointer;padding:2px 5px!important;margin:0!important;letter-spacing:0}
   button.crfs-fx:hover{color:var(--brand-red,#e22828)!important}

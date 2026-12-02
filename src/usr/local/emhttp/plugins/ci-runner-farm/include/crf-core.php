@@ -19,6 +19,13 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
 ?>
 <style>
   :root{--crf-ok:#4caf50;--crf-busy:var(--brand-orange,#ff8c2f);--crf-err:var(--brand-red,#e22828);--crf-info:var(--link-text-color,#29b6f6)}
+  :root{
+    --crf-accent:#527cef;
+    --crf-surface:color-mix(in srgb,var(--background-color,#17191e) 95%,var(--crf-accent));
+    --crf-raised:color-mix(in srgb,var(--background-color,#17191e) 90%,var(--crf-accent));
+    --crf-edge:color-mix(in srgb,var(--border-color,#42464e) 78%,var(--crf-accent));
+    --crf-radius:14px;
+  }
   .crf-muted{color:var(--alt-text-color)}
   .crf-banner{margin:6px 0 8px;padding:10px 12px;border-radius:6px;font-size:13px;line-height:1.4}
   .crf-banner-sec{border:1px solid var(--crf-busy);background:color-mix(in srgb,var(--crf-busy) 12%,var(--background-color));color:var(--text-color);font-weight:bold}
@@ -33,13 +40,13 @@ foreach (glob('/usr/local/emhttp/plugins/dynamix.my.servers/unraid-components/st
   .crf-ball-error{background:var(--crf-err)}
   .crf-ball-starting{animation:crf-pulse 1.1s ease-in-out infinite}
   .crf-phase uui-badge:not(:defined){font-size:11px;color:var(--alt-text-color)}
-  .crf-console{border:1px solid var(--border-color);border-radius:6px;overflow:hidden;margin:0 0 8px}
-  .crf-console-head{display:flex;align-items:center;justify-content:space-between;padding:3px 6px 3px 12px;min-height:30px;box-sizing:border-box;background:var(--table-header-background-color);font-size:11px;color:var(--alt-text-color)}
+  .crf-console{border:1px solid var(--crf-edge);border-radius:var(--crf-radius);overflow:hidden;margin:0 0 14px}
+  .crf-console-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;min-height:40px;box-sizing:border-box;background:var(--crf-raised);font-size:13px;font-weight:650;color:var(--text-color)}
   .crf-lg-dim{color:var(--alt-text-color)}
   .crf-lg-ok{color:var(--crf-ok)}
   .crf-lg-warn{color:var(--crf-busy)}
   .crf-lg-err{color:var(--crf-err)}
-  .crf-console-body{white-space:pre-wrap;font-family:bitstream,monospace;font-size:12px;line-height:1.5;min-height:90px;max-height:200px;overflow:auto;background:var(--shade-bg-color,var(--background-color));color:var(--text-color);padding:6px 10px}
+  .crf-console-body{white-space:pre-wrap;overflow-wrap:anywhere;font-family:bitstream,monospace;font-size:12px;line-height:1.6;min-height:90px;max-height:260px;overflow:auto;background:var(--crf-surface);color:var(--text-color);padding:12px 14px}
   .crf-builder-wrap textarea{width:100%;font-family:bitstream,monospace;font-size:12px;background:var(--input-bg-color);color:var(--text-color);border:1px solid var(--textarea-border-color,var(--input-border-color))}
   @keyframes crf-pulse{0%,100%{opacity:1}50%{opacity:.35}}
   @media (prefers-reduced-motion:reduce){.crf-ball-busy,.crf-ball-starting{animation:none}}

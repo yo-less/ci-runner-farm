@@ -113,26 +113,26 @@ DFBLOCK;
 </div>
 
 <style>
-  .crfi-band{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border:1px solid var(--border-color);border-radius:6px;background:var(--shade-bg-color,transparent);padding:10px 14px;margin:6px 0 8px}
+  .crfi-band{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:linear-gradient(112deg,var(--crf-raised),var(--crf-surface) 72%);box-shadow:inset 3px 0 var(--crf-accent);padding:15px 18px;margin:6px 0 14px}
   .crfi-chips{display:flex;gap:8px;flex-wrap:wrap}
-  .crfi-chip{font-size:11px;color:var(--alt-text-color);border:1px solid var(--border-color);border-radius:10px;padding:2px 10px;white-space:nowrap}
+  .crfi-chip{font-size:12px;color:var(--alt-text-color);border:1px solid var(--crf-edge);border-radius:99px;background:var(--crf-surface);padding:4px 9px;overflow-wrap:anywhere}
   .crfi-chip b{color:var(--text-color);font-weight:normal}
-  .crfi-editor{border:1px solid var(--border-color);border-radius:6px;overflow:hidden;margin:0 0 8px}
-  .crfi-editor-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 6px 3px 12px;min-height:30px;box-sizing:border-box;background:var(--table-header-background-color)}
+  .crfi-editor{border:1px solid var(--crf-edge);border-radius:var(--crf-radius);overflow:hidden;margin:0 0 14px}
+  .crfi-editor-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:9px 14px;min-height:40px;box-sizing:border-box;background:var(--crf-raised)}
   .crfi-path{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--alt-text-color)}
-  .crfi-path code{font-family:bitstream,monospace;font-size:11px}
+  .crfi-path code{font-family:bitstream,monospace;font-size:12px;overflow-wrap:anywhere}
   .crfi-dot{width:8px;height:8px;visibility:hidden}
   .crfi-dot.on{visibility:visible;background:var(--crf-busy)}
   .crfi-editor-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .crfi-editor-tools input[type=button]{margin:0;font-size:11px}
   .crfi-editor-tools uui-button:not(:defined),.crfi-editor-tools uui-brand-button:not(:defined){cursor:pointer;border:1px solid var(--border-color);border-radius:6px;padding:3px 10px;font-size:11px;color:var(--text-color)}
   .crfi-status{display:flex;align-items:center;gap:6px;font-size:11px}
-  #crfi-ace{height:340px;font-size:12px;font-family:bitstream,monospace}
+  #crfi-ace{height:clamp(280px,48vh,580px);font-size:13px;font-family:bitstream,monospace}
   .crfi-toolchains{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px}
   .crfi-tc-label{font-size:12px;color:var(--alt-text-color);margin-right:2px}
   .crfi-tc{font-size:12px;border:1px solid var(--border-color);border-radius:12px;padding:3px 12px;cursor:pointer;color:var(--text-color);user-select:none}
   .crfi-tc:hover{border-color:var(--link-text-color)}
-  .crfi-tc.on{background:color-mix(in srgb,var(--brand-orange,#ff8c2f) 18%,var(--background-color));border-color:var(--brand-orange,#ff8c2f)}
+  .crfi-tc.on{background:var(--crf-raised);border-color:var(--crf-accent)}
   .crfi-tc:focus-visible{outline:2px solid var(--link-text-color,#29b6f6);outline-offset:1px}
   .crfi-tc-hint{font-size:11px;margin-left:4px}
 </style>

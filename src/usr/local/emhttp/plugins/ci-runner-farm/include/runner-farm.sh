@@ -5535,7 +5535,9 @@ cmd_build_status() {
 # tmpfs, or boot.log before a daemon ran, minus Docker's noisy swap-limit warning.
 cmd_farm_log() {
   local as="$RUNDIR/autoscale.log" lc="$RUNDIR/lifecycle.log" bt="$CFGDIR/boot.log" txt
-  if [ -f "$as" ] || [ -f "$lc" ]; then
+  if [ "$GITHUB_ALLOCATION" = jit ] && [ -f "$JIT_LOG" ]; then
+    txt="$(tail -n 60 "$JIT_LOG" | redact_log_stream)"
+  elif [ -f "$as" ] || [ -f "$lc" ]; then
     txt="$(
       {
         [ -f "$as" ] && tail -n 150 "$as"

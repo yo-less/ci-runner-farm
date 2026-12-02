@@ -5,15 +5,27 @@ JIT_LABEL=net.unraid.ci-runner-farm.jit
 JIT_STATE="$CFGDIR/github-jit"
 JIT_STATUS="$RUNDIR/github-jit-status.json"
 JIT_LOCK="$RUNDIR/github-jit-daemon.lock"
+JIT_LOG="$RUNDIR/github-jit.log"
+
+jit_timestamp_lines() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '[%(%Y-%m-%dT%H:%M:%S%z)T] %s\n' -1 "$line"
+  done
+}
 
 jit_diagnostic() {
   local message="$1" active="${2:-0}" queued="${3:--1}" repo="${4:-}"
-  local tmp
+  local tmp previous
   tmp="$(mktemp "$RUNDIR/jit-status.XXXXXX")" || return 1
+  previous="$(jq -r '[.reason, .repository, (.active | tostring)] | join("|")' "$JIT_STATUS" 2>/dev/null)" || previous=''
   jq -n --arg reason "$message" --arg repository "$repo" --argjson active "$active" \
     --argjson queued "$queued" --argjson updated "$(date +%s)" --argjson workers "${JIT_WORKERS:-[]}" \
     '{reason:$reason, repository:$repository, active:$active, queued:$queued, updated:$updated, workers:$workers}' > "$tmp" &&
     mv -f -- "$tmp" "$JIT_STATUS" || { rm -f -- "$tmp"; return 1; }
+  if [ "$previous" != "$message|$repo|$active" ]; then
+    printf '%s%s (%s allocated)\n' "$message" "${repo:+ [$repo]}" "$active" | jit_timestamp_lines >>"$JIT_LOG"
+  fi
 }
 
 jit_pending() {
@@ -77,7 +89,7 @@ jit_list_jobs() {
           select(($need | index("self-hosted")) != null and ($need - $have | length) == 0) |
           {id, status, created_at}
         elif .status == "in_progress" and (.runner_name // "") != "" then
-          {id, status, runner_name, job: .name,
+          {id, status, runner_name, job: .name, job_started: .started_at,
             step: ([.steps[]? | select(.status == "in_progress") | .name][0] // null)}
         else empty end' <<< "$jobs" || return 1
     done
@@ -262,7 +274,7 @@ jit_candidate() {
       JIT_WORKERS="$(jq -c --arg repo "$repo" --argjson jobs "$jobs" '
         ($jobs | map(select(.status == "in_progress")) | INDEX(.runner_name)) as $running |
         map(if .repository == $repo and .phase == "Running job" and $running[.name] then
-          . + ($running[.name] | {job, step})
+          . + ($running[.name] | {job, step, job_started})
         else . end)' <<< "$JIT_WORKERS")" || return 1
     fi
     jobs="$(jq -c 'map(select(.status == "queued")) | sort_by(.created_at)' <<< "$jobs")" || return 1
@@ -334,7 +346,7 @@ jit_daemon() {
   (
     flock -n 6 || exit 0
     while true; do
-      with_fleet_lock try jit_tick
+      with_fleet_lock try jit_tick 2>&1 | jit_timestamp_lines >>"$JIT_LOG"
       load_cfg
       if { [ "$GITHUB_ALLOCATION" != jit ] || [ -e "$JIT_STATE/drain" ]; } && ! jit_pending; then
         break
@@ -362,12 +374,12 @@ jit_start() {
   if ! jit_daemon_running && ! jit_pending; then
     jit_diagnostic "Checking GitHub for queued jobs"
   fi
-  nohup "$0" github-jit-daemon >>"$RUNDIR/github-jit.log" 2>&1 &
+  nohup "$0" github-jit-daemon >>"$JIT_LOG" 2>&1 &
   log "GitHub JIT scheduler requested"
 }
 
 jit_drain() {
   (umask 077; mkdir -p "$JIT_STATE" && touch "$JIT_STATE/drain") || return 1
-  nohup "$0" github-jit-daemon >>"$RUNDIR/github-jit.log" 2>&1 &
+  nohup "$0" github-jit-daemon >>"$JIT_LOG" 2>&1 &
   log "JIT provisioning paused. Existing listeners and their builds can finish."
 }

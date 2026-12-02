@@ -9,6 +9,7 @@ const source = fs.readFileSync(path.join(__dirname,
 class Element {
   constructor() {
     this.style = {};
+    this.dataset = {};
     this.children = [];
     this.textContent = '';
   }
@@ -23,6 +24,11 @@ const get = id => {
 };
 
 let requests = 0;
+const jobStarted = '2026-04-01T10:00:00Z';
+let now = Date.parse(jobStarted) + 62000;
+class TestDate extends Date {
+  static now() { return now; }
+}
 const replies = [
   {warning: 'Old warning', jit: {reason: 'Runner start failed', queued: 1}},
   {jit: {
@@ -31,14 +37,19 @@ const replies = [
     reason: 'Waiting for a matching GitHub job',
     workers: [{
       repository: 'owner/compass', name: 'compass-1', phase: 'Running job',
-      job: 'Build image', step: 'Build layers'
+      job: 'Build image', step: 'Build layers', job_started: jobStarted
     }]
   }}
 ];
 
 const context = vm.createContext({
   window: {},
-  document: {hidden: false, getElementById: get, createElement: () => new Element()},
+  document: {
+    hidden: false, getElementById: get, createElement: () => new Element(),
+    querySelectorAll: () => get('crf-jit-workers').children
+      .flatMap(row => row.children[0].children).filter(node => node.dataset.jobStarted)
+  },
+  Date: TestDate,
   AbortController,
   setTimeout,
   clearTimeout,
@@ -79,6 +90,12 @@ async function main() {
   const detail = get('crf-jit-workers').children[0].children[1];
   assert.deepEqual(detail.children.map(node => node.textContent),
     ['owner/compass', 'Build image', 'Build layers']);
+  const timer = get('crf-jit-workers').children[0].children[0].children[1];
+  assert.equal(timer.textContent, '1m 2s');
+  now += 1000;
+  context.crfUpdateJitTimers();
+  assert.equal(timer.textContent, '1m 3s');
+  assert.equal(get('crf-jit-workers').children[1].children[0].children.length, 1);
 
   get('crf-fleet-toolbar').offsetParent = null;
   context.crfRefresh();

@@ -64,6 +64,10 @@ Tag="server"
   </div>
   <div id="crf-log" class="crf-console-body"><span class="crf-muted">Output from fleet actions and image builds appears here.</span></div>
 </div>
+<details id="crf-jit-action-log" style="display:none">
+  <summary>Last fleet action</summary>
+  <div id="crf-jit-action-output" class="crf-console-body"></div>
+</details>
 
 <style>
   /* Shared .crf-* tokens/rules (:root vars, .crf-muted, banners, balls, toast,
@@ -82,6 +86,8 @@ Tag="server"
   .crf-jit-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:8px;list-style:none;padding:0;margin:6px 0 8px;width:100%;min-width:0;box-sizing:border-box}
   .crf-jit-slots li{display:grid;grid-template-rows:auto 1fr auto;gap:4px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;min-width:0;overflow-wrap:anywhere}
   .crf-jit-slot-detail>*{display:block}
+  .crf-jit-slot-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 8px}
+  .crf-jit-elapsed{font-variant-numeric:tabular-nums;white-space:nowrap}
   .crf-jit-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
   .crf-jit-detail{margin-top:5px;overflow-wrap:anywhere}
   .crf-jit-tag{display:inline-block;justify-self:start;align-self:start;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-size:12px;font-weight:600;line-height:1.35;background:color-mix(in srgb,currentColor 10%,transparent)}
@@ -145,13 +151,24 @@ Tag="server"
    while Fleet's pollers would otherwise keep hitting docker on the NAS). */
 function crfFleetActive(){ const toolbar=document.getElementById('crf-fleet-toolbar'); return !document.hidden && !!toolbar && toolbar.offsetParent!==null; }
 let crfUserLog=false;
-function crfLog(o){ crfUserLog=true; document.getElementById('crf-log').innerHTML = crfColorize(o.log||JSON.stringify(o)); }
+function crfLog(o){
+  const html=crfColorize(o.log||JSON.stringify(o));
+  if(window.CRF_LAST?.github_allocation==='jit'){
+    const action=document.getElementById('crf-jit-action-log');
+    action.style.display='';
+    action.open=true;
+    document.getElementById('crf-jit-action-output').innerHTML=html;
+    return;
+  }
+  crfUserLog=true;
+  document.getElementById('crf-log').innerHTML=html;
+}
 /* Until the user triggers an action, the Fleet log shows live farm activity
    (autoscale daemon log) instead of sitting on a placeholder. */
 function crfFarmLog(){
-  if(crfUserLog||!crfFleetActive()) return;
+  if((crfUserLog&&window.CRF_LAST?.github_allocation!=='jit')||!crfFleetActive()) return;
   crfPost({action:'farm-log'}).then(d=>{
-    if(crfUserLog||!d.log) return;
+    if((crfUserLog&&window.CRF_LAST?.github_allocation!=='jit')||!d.log) return;
     const el=document.getElementById('crf-log');
     el.innerHTML=crfColorize(d.log); el.scrollTop=el.scrollHeight;
   }).catch(()=>{});
@@ -283,6 +300,18 @@ function crfJitTag(text,tone){
   tag.textContent=text;
   return tag;
 }
+function crfJitElapsed(started,now){
+  const seconds=Math.max(0,Math.floor((now-started)/1000));
+  const hours=Math.floor(seconds/3600);
+  const minutes=Math.floor((seconds%3600)/60);
+  return (hours?hours+'h ':'')+(hours||minutes?minutes+'m ':'')+(seconds%60)+'s';
+}
+function crfUpdateJitTimers(){
+  const now=Date.now();
+  for(const timer of document.querySelectorAll('#crf-jit-workers [data-job-started]')){
+    timer.textContent=crfJitElapsed(Number(timer.dataset.jobStarted),now);
+  }
+}
 function crfRenderJit(d){
   const schedule=d.jit;
   const state=schedule?.state;
@@ -331,9 +360,21 @@ function crfRenderJit(d){
       :state==='started'?'Awaiting a job'
       :state==='draining'||state==='stopped'?'Paused':'Waiting for status');
     const row=document.createElement('li');
+    const slotHeading=document.createElement('div');
+    slotHeading.className='crf-jit-slot-heading';
     const name=document.createElement('strong');
     name.textContent=worker?.name||'Slot '+(index+1);
-    row.append(name);
+    slotHeading.append(name);
+    const startedAt=Date.parse(worker?.job_started);
+    if(phase==='Running job'&&Number.isFinite(startedAt)){
+      const elapsed=document.createElement('span');
+      elapsed.className='crf-jit-elapsed crf-muted';
+      elapsed.title='Elapsed job time';
+      elapsed.dataset.jobStarted=String(startedAt);
+      elapsed.textContent=crfJitElapsed(startedAt,Date.now());
+      slotHeading.append(elapsed);
+    }
+    row.append(slotHeading);
     const workerDetail=document.createElement('div');
     workerDetail.className='crf-jit-slot-detail';
     if(worker){
@@ -379,6 +420,7 @@ function crfRefresh(){
     if(dynamic) crfRenderJit(d);
     else {
       document.getElementById('crf-jit-workers').style.display='none';
+      document.getElementById('crf-jit-action-log').style.display='none';
       const startButton=document.getElementById('crf-fleet-start');
       startButton.disabled=false;
       startButton.textContent='Start';
@@ -481,6 +523,7 @@ function crfRefresh(){
   }).finally(()=>{ clearTimeout(timeout); window.__crfBusyStatus=false; });
 }
 crfRefresh(); setInterval(crfRefresh,5000);
+setInterval(()=>{ if(crfFleetActive()) crfUpdateJitTimers(); },1000);
 function crfQueued(){
   if(!crfFleetActive()||window.CRF_LAST?.github_allocation==='jit') return;
   crfPost({action:'queued-json'}).then(d=>{

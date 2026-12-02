@@ -36,3 +36,18 @@
 :root input:is([type="checkbox"], [type="radio"], [type="range"]) {
   accent-color: var(--arcon-accent);
 }
+
+/* Folder View 3 dashboard accents, including the legacy rounded switch. */
+:root :is(.fv3-layout-accordion, .fv3-layout-inset, .fv3-layout-embossed) .folder-showcase {
+  --fv3-accent-color: var(--arcon-accent);
+  --fv3-embossed-accent: var(--arcon-accent);
+}
+
+:root .fv3-incognito-btn.fv3-incognito-active {
+  --fv3-accent-color: var(--arcon-link);
+}
+
+:root body[data-fv3-toggle="rounded"] .fv3-styled-switch.checked {
+  --fv3-accent-color: var(--arcon-accent);
+  background-color: var(--arcon-accent);
+}

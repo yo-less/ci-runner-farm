@@ -84,3 +84,12 @@
   --fv3-accent-color: var(--arcon-accent);
   background-color: var(--arcon-accent);
 }
+
+/* Auto Update Applications marks enabled plugin rows with this switch class. */
+:root td:has(> .autoUpdatePlugin .unRaidAutoButton) font[color="red" i] {
+  color: var(--arcon-healthy);
+}
+
+:root .autoUpdatePlugin:has(.unRaidAutoButton) {
+  background-color: var(--arcon-accent);
+}

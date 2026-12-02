@@ -60,6 +60,7 @@ jobs:
           grep -Fx './include/arcon-logo.php' package-files.txt
           grep -Fx './assets/arcon-header.js' package-files.txt
           grep -Fx './assets/arcon-theme.css' package-files.txt
+          grep -Fx './README.md' package-files.txt
           grep -Fx './assets/arcon-fold-light.svg' package-files.txt
           grep -Fx './assets/arcon-fold-dark.svg' package-files.txt
           mkdir release-assets

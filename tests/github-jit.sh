@@ -85,5 +85,5 @@ if jit_admit 1; then exit 1; fi
 docker() { [ "$1" = ps ]; }
 touch "$JIT_STATE/drain"
 jit_tick
-jq -e '.active == 0 and (.reason | startswith("Draining"))' "$JIT_STATUS" >/dev/null
+jq -e '.active == 0 and .reason == "Stopped. Drain complete." and .workers == []' "$JIT_STATUS" >/dev/null
 printf '%s\n' 'github-jit: naming, routing, fairness, admission, drain and reconciliation passed'

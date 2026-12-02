@@ -316,19 +316,31 @@ _(GitLab pool token)_:
 :end
 
 _(GitHub allocation)_:
-: <select name="GITHUB_ALLOCATION"><option value="static" <?=crf_sel($cfg,'GITHUB_ALLOCATION','static')?>>Static round-robin</option><option value="jit" <?=crf_sel($cfg,'GITHUB_ALLOCATION','jit')?>>Dynamic JIT</option></select>
+: <select name="GITHUB_ALLOCATION" style="min-width:12em"><option value="static" <?=crf_sel($cfg,'GITHUB_ALLOCATION','static')?>>Static round-robin</option><option value="jit" <?=crf_sel($cfg,'GITHUB_ALLOCATION','jit')?>>Dynamic JIT</option></select>
 
-_(JIT poll interval in seconds)_:
-: <input type="number" name="JIT_POLL_INTERVAL" min="15" max="600" value="<?=crf_g($cfg,'JIT_POLL_INTERVAL','30')?>">
+:crf_github_allocation_plug:
+> Dynamic JIT starts a runner when a matching job is queued in a configured private repository. Drain the previous fleet before switching modes.
+:end
+
+_(JIT poll interval)_:
+: <input type="number" name="JIT_POLL_INTERVAL" min="15" max="600" style="width:7em" value="<?=crf_g($cfg,'JIT_POLL_INTERVAL','30')?>"> seconds
+
+:crf_jit_poll_interval_plug:
+> How often Dynamic JIT checks GitHub for queued jobs. The default is 30 seconds.
+:end
 
 _(JIT runner group ID)_:
-: <input type="number" name="JIT_RUNNER_GROUP_ID" min="1" value="<?=crf_g($cfg,'JIT_RUNNER_GROUP_ID','1')?>">
+: <input type="number" name="JIT_RUNNER_GROUP_ID" min="1" style="width:9em" value="<?=crf_g($cfg,'JIT_RUNNER_GROUP_ID','1')?>">
+
+:crf_jit_runner_group_plug:
+> The numeric GitHub runner group ID used when registering JIT runners. The default is 1.
+:end
 
 _(Concurrent runners)_:
-: <input type="number" name="RUNNER_COUNT" min="1" max="20" value="<?=crf_g($cfg,'RUNNER_COUNT','4')?>">
+: <input type="number" name="RUNNER_COUNT" min="1" max="20" style="width:7em" value="<?=crf_g($cfg,'RUNNER_COUNT','4')?>">
 
 :crf_count_plug:
-> Maximum concurrent builds. Dynamic JIT starts a runner when a matching job is queued in a configured private repository. Before switching modes, drain the previous fleet.
+> Maximum number of builds that can run at the same time.
 :end
 
 _(Runner labels)_:

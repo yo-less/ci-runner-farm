@@ -153,8 +153,13 @@ jit_registrations() {
     jq -cs 'map(.runners[]) | unique_by(.id)'
 }
 
+jit_record_worker() {
+  JIT_WORKERS="$(jq -c --arg name "$1" --arg repository "$2" --arg phase "$3" \
+    '. + [{name:$name, repository:$repository, phase:$phase}]' <<< "${JIT_WORKERS:-[]}")"
+}
+
 jit_reconcile() {
-  local containers="$1" journal name repo state remote registered id now created runner_name runner_id
+  local containers="$1" journal name repo state remote registered id now created runner_name runner_id phase
   local -A registry=()
   now="$(date +%s)"
   JIT_ACTIVE=0
@@ -176,6 +181,7 @@ jit_reconcile() {
     if [ "$state" = "" ] && [ "$((now-created))" -lt 120 ]; then
       JIT_ACTIVE=$((JIT_ACTIVE+1))
       JIT_IDLE["$repo"]=$((${JIT_IDLE[$repo]:-0}+1))
+      jit_record_worker "$runner_name" "$repo" "Waiting for registration cleanup" || return 1
       continue
     fi
     if [ -z "${registry[$repo]:-}" ]; then
@@ -191,12 +197,12 @@ jit_reconcile() {
       if [ "$(jq -r '.busy // false' <<< "$registered")" = false ]; then
         JIT_IDLE["$repo"]=$((${JIT_IDLE[$repo]:-0}+1))
       fi
-      JIT_WORKERS="$(jq -c --arg name "$runner_name" --arg repository "$repo" --argjson runner "$registered" '
-        ($runner | if .busy == true then "Running job"
+      phase="$(jq -r '
+        if .busy == true then "Running job"
           elif .status == "online" then "Waiting for a job"
-          else "Starting or reconnecting" end) as $phase
-        | . + [{name:$name, repository:$repository, phase:$phase}]
-      ' <<< "${JIT_WORKERS:-[]}")" || return 1
+          else "Starting or reconnecting" end
+      ' <<< "$registered")" || return 1
+      jit_record_worker "$runner_name" "$repo" "$phase" || return 1
       continue
     fi
     # A lost registration response leaves an ambiguous name collision. Only a
@@ -206,6 +212,7 @@ jit_reconcile() {
       GH_API_BACKGROUND=1 gh_api DELETE "/repos/$repo/actions/runners/$id" >/dev/null || return 1
     elif [ "$registered" != null ]; then
       JIT_ACTIVE=$((JIT_ACTIVE+1))
+      jit_record_worker "$runner_name" "$repo" "Waiting for GitHub to release the registration" || return 1
       continue
     fi
     rm -f -- "$journal" || return 1
@@ -260,7 +267,11 @@ jit_tick() {
     { jit_diagnostic "Reconciliation paused. Check GitHub access, API limits and runner inventory."; return 1; }
   active="$JIT_ACTIVE"
   if [ -e "$JIT_STATE/drain" ] || [ "$GITHUB_ALLOCATION" != jit ]; then
-    jit_diagnostic "Draining. Existing listeners can finish and no new runners are provisioned." "$active"
+    if [ "$active" = 0 ]; then
+      jit_diagnostic "Stopped. Drain complete." "$active"
+    else
+      jit_diagnostic "Draining. Existing listeners can finish and no new runners are provisioned." "$active"
+    fi
     return 0
   fi
   jit_validate || { jit_diagnostic "JIT configuration is invalid" "$active"; return 1; }

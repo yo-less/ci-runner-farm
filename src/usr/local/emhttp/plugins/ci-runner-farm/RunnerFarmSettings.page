@@ -52,6 +52,14 @@ $defaults = [
   'AUTOSCALE'=>'false', 'AUTOSCALE_MIN'=>'2', 'AUTOSCALE_MAX'=>'16', 'AUTOSCALE_MIN_IDLE'=>'2',
   'AUTOSCALE_STEP'=>'2', 'AUTOSCALE_INTERVAL'=>'30', 'AUTOSCALE_IDLE_GRACE'=>'5',
   'GITHUB_ALLOCATION'=>'static', 'JIT_POLL_INTERVAL'=>'30', 'JIT_RUNNER_GROUP_ID'=>'1',
+  'DEPLOY_ENABLED'=>'false',
+  'DEPLOY_REPO'=>'yo-less/notenmanager',
+  'DEPLOY_BRANCH'=>'main',
+  'DEPLOY_WORKFLOW'=>'build.yml',
+  'DEPLOY_PUBLISH_STEP'=>'Publish version, commit and latest',
+  'DEPLOY_PROJECT'=>'notenmanager',
+  'DEPLOY_SERVICE'=>'notenmanager',
+  'DEPLOY_DIRECTORY'=>'/mnt/main/docker/compose-files/notenmanager',
   'GROWTH_BACKPRESSURE'=>'false', 'GROWTH_CPU_CEILING'=>'80', 'GROWTH_MEMORY_RESERVE'=>'8g',
 ];
 $saved_provider = ($cfg['CI_PROVIDER'] ?? $defaults['CI_PROVIDER']) === 'gitlab' ? 'gitlab' : 'github';
@@ -377,6 +385,7 @@ _(JIT runner group ID)_:
 > The numeric GitHub runner group ID used when registering JIT runners. The default is 1.
 :end
 
+
 _(Concurrent runners)_:
 : <input type="number" name="RUNNER_COUNT" min="1" max="20" style="width:7em" value="<?=crf_g($cfg,'RUNNER_COUNT','4')?>">
 
@@ -443,6 +452,40 @@ _(Run jobs as root)_:
 
 :crf_runasroot_plug:
 > GitHub only. false (recommended): jobs run as the non-root `runner` user with passwordless sudo, matching GitHub-hosted runners. GitLab job users are controlled by the selected job image and Docker executor.
+:end
+
+### Automatic deployment
+
+_(Automatic Compose updates)_:
+: <select name="DEPLOY_ENABLED"><option value="false" <?=crf_sel($cfg,'DEPLOY_ENABLED','false')?>>Disabled</option><option value="true" <?=crf_sel($cfg,'DEPLOY_ENABLED','true')?>>Enabled</option></select>
+
+:crf_deploy_enabled_plug:
+> Dynamic GitHub JIT only. One explicit deployment target per farm. Enable only for a trusted repository whose production workflow publishes both latest and sha-commit tags with OCI revision/source labels. The host checks the newest matching workflow and publication step, uses existing host registry credentials, and updates only the named running Compose service. No runner receives the host Docker socket. Enabling reconciles the latest successful current-branch build; the other repositories are unaffected. Disable to prevent new deployments; an update already running is allowed to finish.
+:end
+
+_(Repository)_:
+: <input type="text" name="DEPLOY_REPO" value="<?=crf_g($cfg,'DEPLOY_REPO')?>">
+
+_(Production branch)_:
+: <input type="text" name="DEPLOY_BRANCH" value="<?=crf_g($cfg,'DEPLOY_BRANCH')?>">
+
+_(Workflow filename)_:
+: <input type="text" name="DEPLOY_WORKFLOW" value="<?=crf_g($cfg,'DEPLOY_WORKFLOW')?>">
+
+_(Successful publication step)_:
+: <input type="text" name="DEPLOY_PUBLISH_STEP" value="<?=crf_g($cfg,'DEPLOY_PUBLISH_STEP')?>" style="width:min(100%,36em)">
+
+_(Compose project)_:
+: <input type="text" name="DEPLOY_PROJECT" value="<?=crf_g($cfg,'DEPLOY_PROJECT')?>">
+
+_(Compose service)_:
+: <input type="text" name="DEPLOY_SERVICE" value="<?=crf_g($cfg,'DEPLOY_SERVICE')?>">
+
+_(Compose stack directory)_:
+: <input type="text" name="DEPLOY_DIRECTORY" value="<?=crf_g($cfg,'DEPLOY_DIRECTORY')?>" style="width:min(100%,36em)">
+
+:crf_deploy_target_plug:
+> The configured project and service must identify exactly one running container whose Compose working directory matches this path. Its existing Compose files (including overrides) are reused. The service must reference ghcr.io/OWNER/REPOSITORY:latest and provide a health check. Failed recreations are not retried automatically for the same workflow attempt; investigate them in Fleet before updating manually. The farm never deletes data or attempts a database rollback.
 :end
 
 ### Runner image
@@ -814,14 +857,14 @@ function crfFieldVisible(name,on){
 function crfProviderChange(){
   const sel=document.getElementsByName('CI_PROVIDER')[0], provider=sel&&sel.value==='gitlab'?'gitlab':'github';
   document.querySelectorAll('[data-provider]').forEach(el=>{el.style.display=el.dataset.provider===provider?'':'none';});
-  ['GH_SCOPE','GH_OWNER','GH_REPOS','RUNNER_GROUP','GH_APP_ID','GH_APP_INSTALLATION_ID','RUNNER_LABELS','RUN_AS_ROOT','WORK_TMPFS_SIZE','CPU_PINNING','CPU_PINNING_WHOLE_CORES'].forEach(n=>crfFieldVisible(n,provider==='github'));
+  ['GH_SCOPE','GH_OWNER','GH_REPOS','RUNNER_GROUP','GH_APP_ID','GH_APP_INSTALLATION_ID','RUNNER_LABELS','RUN_AS_ROOT','WORK_TMPFS_SIZE','CPU_PINNING','CPU_PINNING_WHOLE_CORES','DEPLOY_ENABLED','DEPLOY_REPO','DEPLOY_BRANCH','DEPLOY_WORKFLOW','DEPLOY_PUBLISH_STEP','DEPLOY_PROJECT','DEPLOY_SERVICE','DEPLOY_DIRECTORY'].forEach(n=>crfFieldVisible(n,provider==='github'));
   ['GITLAB_URL','GITLAB_RUNNER_IMAGE','GITLAB_PROJECTS','GITLAB_SHUTDOWN_TIMEOUT','GITLAB_ALLOWED_IMAGES','GITLAB_ALLOWED_SERVICES','GITLAB_PULL_POLICY','GITLAB_SHM_SIZE'].forEach(n=>crfFieldVisible(n,provider==='gitlab'));
   const ephemeral=document.getElementsByName('EPHEMERAL')[0], gitlabEphemeral=document.getElementById('crfs-gitlab-ephemeral');
   if(ephemeral)ephemeral.style.display=provider==='github'?'':'none';
   if(gitlabEphemeral)gitlabEphemeral.style.display=provider==='gitlab'?'inline':'none';
   document.querySelectorAll('.crfs-card').forEach(card=>{
     const title=(card.querySelector('h2,h3,h4')||{}).textContent||'';
-    if(title.trim()==='GitHub')card.style.display=provider==='github'?'':'none';
+    if(title.trim()==='GitHub'||title.trim()==='Automatic deployment')card.style.display=provider==='github'?'':'none';
     if(title.trim()==='GitLab')card.style.display=provider==='gitlab'?'':'none';
   });
   const dind=document.getElementsByName('DIND')[0], sock=document.getElementsByName('SHARE_DOCKER_SOCK')[0];

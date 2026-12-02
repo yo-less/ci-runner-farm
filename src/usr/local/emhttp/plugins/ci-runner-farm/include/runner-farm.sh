@@ -129,6 +129,14 @@ AUTOSCALE="false"                     # true => a daemon grows/shrinks the fleet
 GITHUB_ALLOCATION="static"
 JIT_POLL_INTERVAL="30"
 JIT_RUNNER_GROUP_ID="1"
+DEPLOY_ENABLED="false"
+DEPLOY_REPO="yo-less/notenmanager"
+DEPLOY_BRANCH="main"
+DEPLOY_WORKFLOW="build.yml"
+DEPLOY_PUBLISH_STEP="Publish version, commit and latest"
+DEPLOY_PROJECT="notenmanager"
+DEPLOY_SERVICE="notenmanager"
+DEPLOY_DIRECTORY="/mnt/main/docker/compose-files/notenmanager"
 AUTOSCALE_MIN="2"                     # never go below this many runners
 AUTOSCALE_MAX="16"                    # never go above this many
 AUTOSCALE_MIN_IDLE="2"                # keep at least this many idle (warm) runners as headroom
@@ -202,7 +210,8 @@ SHARED_IMAGE_CACHE NETWORK_ISOLATION RUNNER_NETWORK RUNNER_DNS ARTIFACT_ENDPOINT
 AUTOSCALE_MAX AUTOSCALE_MIN_IDLE AUTOSCALE_STEP AUTOSCALE_INTERVAL \
 AUTOSCALE_IDLE_GRACE GROWTH_BACKPRESSURE GROWTH_CPU_CEILING GROWTH_MEMORY_RESERVE \
 IMAGE_AUTOUPDATE IMAGE_AUTOUPDATE_INTERVAL IMAGE_DRAIN_TIMEOUT \
-DASHBOARD_WIDGET_ENABLE GITHUB_ALLOCATION JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID"
+DASHBOARD_WIDGET_ENABLE GITHUB_ALLOCATION JIT_POLL_INTERVAL JIT_RUNNER_GROUP_ID \
+DEPLOY_ENABLED DEPLOY_REPO DEPLOY_BRANCH DEPLOY_WORKFLOW DEPLOY_PUBLISH_STEP DEPLOY_PROJECT DEPLOY_SERVICE DEPLOY_DIRECTORY"
 
 # The subset of the allowlist whose values reach arithmetic contexts ($(( )), seq,
 # sleep, integer tests). Bash EVALUATES the contents of a variable used inside
@@ -222,6 +231,14 @@ load_cfg() {
   GITHUB_ALLOCATION="static"
   JIT_POLL_INTERVAL="30"
   JIT_RUNNER_GROUP_ID="1"
+  DEPLOY_ENABLED="false"
+  DEPLOY_REPO="yo-less/notenmanager"
+  DEPLOY_BRANCH="main"
+  DEPLOY_WORKFLOW="build.yml"
+  DEPLOY_PUBLISH_STEP="Publish version, commit and latest"
+  DEPLOY_PROJECT="notenmanager"
+  DEPLOY_SERVICE="notenmanager"
+  DEPLOY_DIRECTORY="/mnt/main/docker/compose-files/notenmanager"
   # Omitting an optional policy is an explicit opt-out on daemon reload.
   DOCKER_CACHE_BUILDERS=""
   DOCKER_JOB_PRUNE="false"
@@ -5616,6 +5633,7 @@ cmd_boot_autostart() {
   done
   docker info >/dev/null 2>&1 || { err "boot-autostart: dockerd not ready after wait — giving up"; return 1; }
   check_cache_root >/dev/null 2>&1 || { err "boot-autostart: cache pool not ready after wait — giving up"; return 1; }
+  rm -f -- "$RUNDIR/deployment-paused" || return 1
   log "boot-autostart: docker + cache pool ready — bringing fleet up"
   # Serialize the actual fleet bring-up behind the same lock every other mutation
   # uses: on a Docker-service restart (no reboot) the autoscale/image daemons may
@@ -5670,6 +5688,8 @@ cmd_docker_stopping_locked() {
 }
 
 cmd_docker_stopping() {
+  # Fence new host deployments before the Docker service shuts down.
+  touch "$RUNDIR/deployment-paused" || return 1
   boot_autostart_stop || return 1
   recommendation_history_stop || return 1
   autoscale_stop || return 1
@@ -5712,6 +5732,8 @@ cmd_docker_stopping() {
 
 # shellcheck source=github-jit.sh
 source "$PROVIDER_DIR/../github-jit.sh"
+# shellcheck source=github-deploy.sh
+source "$PROVIDER_DIR/../github-deploy.sh"
 JIT_ENTRYPOINT="$PROVIDER_DIR/../github-jit-entrypoint.sh"
 
 # Test harnesses may source the engine to exercise adapter functions with
@@ -5725,6 +5747,7 @@ case "${1:-status}" in
   github-jit-daemon) jit_daemon ;;
   github-jit-drain) with_fleet_lock wait jit_drain ;;
   github-jit-status) jit_status_json ;;
+  github-jit-deploy-tick) deploy_tick ;;
   boot-autostart)   cmd_boot_autostart ;;
   docker-stopping)  cmd_docker_stopping ;;
   stop)         with_fleet_lock wait cmd_stop ;;

@@ -51,7 +51,11 @@ jit_status_json() {
     [ ! -e "$JIT_STATE/drain" ] || state=draining
   fi
   [ ! -r "$JIT_STATUS" ] || snapshot="$(cat "$JIT_STATUS")"
-  jq -c --arg state "$state" '. + {state:$state}' <<< "$snapshot"
+  local deployment='{"enabled":false}'
+  if declare -F deploy_status_json >/dev/null; then
+    deployment="$(deploy_status_json)" || deployment='{"enabled":false}'
+  fi
+  jq -c --arg state "$state" --argjson deployment "$deployment" '. + {state:$state,deployment:$deployment}' <<< "$snapshot"
 }
 
 jit_validate() {
@@ -375,6 +379,11 @@ jit_daemon() {
       load_cfg
       if { [ "$GITHUB_ALLOCATION" != jit ] || [ -e "$JIT_STATE/drain" ]; } && ! jit_pending; then
         break
+      fi
+      # Deployment checks run in a separate process/lock. Slow image pulls
+      # and health checks must never occupy the scheduler's fleet lock.
+      if [ "$GITHUB_ALLOCATION" = jit ] && [ "${DEPLOY_ENABLED:-false}" = true ] && [ ! -e "$JIT_STATE/drain" ]; then
+        "$0" github-jit-deploy-tick 6>&- >/dev/null 2>&1 &
       fi
       local delay="$JIT_POLL_INTERVAL"
       [[ "$delay" =~ ^[1-9][0-9]{1,2}$ ]] && [ "$delay" -ge 15 ] && [ "$delay" -le 600 ] || delay=30

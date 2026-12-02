@@ -31,6 +31,7 @@ Tag="server"
 </div>
 <div id="crf-jit" class="crf-banner crf-jit-status" style="display:none" role="status"></div>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
+<section id="crf-deployment" class="crf-deployment" style="display:none" aria-label="Automatic deployment" aria-live="polite"></section>
 
 <div class="crf-stats" id="crf-stats" style="display:none">
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Runners up</span><span class="crf-stat-value" id="crf-s-up">&ndash;</span></div></uui-card-wrapper>
@@ -137,6 +138,10 @@ Tag="server"
   .crf-jit-status[data-severity="warning"]{box-shadow:inset 3px 0 var(--crf-busy)}
   .crf-jit-status[data-severity="error"] .crf-jit-detail{color:var(--crf-err)}
   .crf-jit-status[data-severity="warning"] .crf-jit-detail{color:var(--crf-busy)}
+  .crf-deployment{border:1px solid var(--crf-edge);border-radius:8px;padding:12px 14px;margin:0 0 16px;background:var(--crf-surface);overflow-wrap:anywhere}
+  .crf-deployment-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .crf-deployment-detail{margin:8px 0 0;font-size:13px}
+  .crf-deployment[data-severity="error"] .crf-deployment-detail{color:var(--crf-err)}
   .crf-jit-table-wrap{overflow:auto}
   .crf-jit-table{border-collapse:collapse;width:100%;min-width:390px;background:none;color:var(--text-color)}
   .crf-jit-table th,.crf-jit-table td{background:none;color:inherit;text-align:start;border:0;border-bottom:1px solid var(--crf-edge);padding:11px 8px;vertical-align:middle}
@@ -391,8 +396,31 @@ function crfUpdateJitTimers(){
     timer.textContent=crfJitElapsed(Number(timer.dataset.jobStarted),now);
   }
 }
+function crfRenderDeployment(deployment){
+  const panel=document.getElementById('crf-deployment');
+  panel.style.display=deployment?.enabled?'':'none';
+  if(!deployment?.enabled) return;
+  panel.dataset.severity=deployment.state==='error'?'error':'';
+  const heading=document.createElement('div');
+  heading.className='crf-deployment-head';
+  const title=document.createElement('strong');
+  title.textContent='Automatic deployment · '+deployment.repository;
+  const tone=deployment.state==='success'?'ok':deployment.state==='deploying'?'busy':'';
+  heading.append(title,crfJitTag(deployment.state==='success'?'Up to date':deployment.state==='deploying'?'Deploying':deployment.state==='error'?'Attention needed':deployment.state==='paused'?'Paused':'Monitoring',tone));
+  const detail=document.createElement('div');
+  detail.className='crf-deployment-detail';
+  detail.textContent=deployment.message||'Waiting for the deployment monitor';
+  panel.replaceChildren(heading,detail);
+  if(deployment.last?.sha){
+    const last=document.createElement('small');
+    last.className='crf-muted';
+    last.textContent='Last attempt: '+deployment.last.sha.slice(0,12)+' · '+deployment.last.result+' · '+new Date(deployment.last.updated*1000).toLocaleString();
+    panel.append(last);
+  }
+}
 function crfRenderJit(d){
   const schedule=d.jit;
+  crfRenderDeployment(schedule?.deployment);
   const state=schedule?.state;
   const limit=Math.max(0,Math.min(20,Number(d.configured)||0));
   const report=Array.isArray(schedule?.workers)?schedule.workers:[];
@@ -529,6 +557,7 @@ function crfRefresh(){
     }
     if(dynamic) crfRenderJit(d);
     else {
+      crfRenderDeployment(null);
       document.getElementById('crf-jit-execution').style.display='none';
       document.getElementById('crf-jit-action-log').style.display='none';
       const startButton=document.getElementById('crf-fleet-start');

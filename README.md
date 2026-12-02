@@ -25,6 +25,28 @@ provider's credentials and runtime.
 | Job-weight recommendations | Show explainable live and historical weights (light, standard, or heavy), a suggested pool, and capacity/routing warnings. Advisory only; it never changes labels, capacity, or workflow routing. |
 | Optional autoscaling | Keep a warm idle buffer between configured minimum and maximum runner counts. |
 
+## Arcon: automatic Compose deployment
+
+In Dynamic GitHub JIT mode, Settings → Automatic deployment configures one
+explicit production service. Notenmanager's repository, workflow, publication
+step and stack directory are prefilled; deployment is disabled until enabled.
+The host polls GitHub about once a minute while the JIT scheduler is running.
+It considers only the newest push/manual run for the configured workflow and
+branch, requires a successful publication step on an Arcon self-hosted runner,
+and verifies the current branch commit and both GHCR image tags. The published
+image must carry OCI revision/source labels and a health check.
+
+The target must already be running, with a matching Compose project, service,
+working directory and existing config files. Host registry authentication is
+required for private images (use the normal host Docker login). The host pulls
+the commit tag and latest, verifies they reference the same image, and runs a
+service-only Compose update with no dependency recreation, builds, or further
+pulls. It waits for the resulting container to be healthy. If no image changed,
+nothing is recreated. A durable per-attempt journal prevents repeated failed
+recreations and survives reboot. Check Fleet for deployment status. No
+automatic rollback or volume changes are performed. The runner receives no
+additional privileges or deployment credential. Other projects are unaffected.
+
 ## Architecture
 
 GitHub mode preserves the original container model: each `ci-runner-N`

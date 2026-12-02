@@ -1,0 +1,128 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+temp="$(mktemp -d)"
+trap 'rm -rf -- "$temp"' EXIT
+CFGDIR="$temp/config"; RUNDIR="$temp/run"
+mkdir -p "$CFGDIR" "$RUNDIR"
+JIT_STATE="$CFGDIR/jit"; JIT_LOG="$RUNDIR/jit.log"
+source src/usr/local/emhttp/plugins/ci-runner-farm/include/github-deploy.sh
+DEPLOY_ENABLED=true; CI_PROVIDER=github; GITHUB_ALLOCATION=jit
+DEPLOY_REPO=yo-less/notenmanager; DEPLOY_BRANCH=main; DEPLOY_WORKFLOW=build.yml
+DEPLOY_PUBLISH_STEP="Publish version, commit and latest"
+DEPLOY_PROJECT=notenmanager; DEPLOY_SERVICE=notenmanager
+DEPLOY_DIRECTORY=/mnt/main/docker/compose-files/notenmanager
+GH_REPOS="yo-less/compass yo-less/notenmanager"
+sha=573e9a5aed78d85bced682627f731a11cd2af1c4
+jit_daemon_running() { return 0; }
+jit_timestamp_lines() { cat; }
+deploy_config_valid
+GH_REPOS=yo-less/compass
+if deploy_config_valid; then exit 1; fi
+GH_REPOS="yo-less/notenmanager"
+runs="$(jq -cn --arg sha "$sha" '
+  {workflow_runs:[
+    {id:9,run_number:9,run_attempt:1,event:"pull_request",head_repository:{full_name:"yo-less/notenmanager"},head_branch:"main",path:".github/workflows/build.yml",status:"completed",conclusion:"success",head_sha:$sha},
+    {id:8,run_number:8,run_attempt:1,event:"push",head_repository:{full_name:"yo-less/notenmanager"},head_branch:"main",path:".github/workflows/build.yml",status:"completed",conclusion:"success",head_sha:$sha},
+    {id:10,run_number:10,run_attempt:1,event:"push",head_repository:{full_name:"yo-less/notenmanager"},head_branch:"main",path:".github/workflows/build.yml",status:"queued",head_sha:$sha}
+  ]}')"
+[ "$(deploy_select_run <<<"$runs" | jq .id)" = 10 ]
+gh_api() {
+  case "$2" in
+    */actions/runs\?*) printf '%s\n' "$runs" ;;
+    */git/ref/heads/main) jq -cn --arg sha "$sha" '{object:{type:"commit",sha:$sha}}' ;;
+    *) return 1 ;;
+  esac
+}
+gh_api_pages() {
+  [[ "$1" = */attempts/1/jobs\?* ]] || return 1
+  jq -cn --arg step "$DEPLOY_PUBLISH_STEP" --arg conclusion "${MOCK_PUBLISH:-success}" \
+    '{jobs:[{status:"completed",conclusion:"success",labels:["self-hosted","linux","x64","arcon"],steps:[{name:$step,status:"completed",conclusion:$conclusion}]}]}'
+}
+deploy_publish_verified 10 1
+if MOCK_PUBLISH=skipped deploy_publish_verified 10 1; then exit 1; fi
+deploy_head_matches "$sha"
+if deploy_head_matches 0000000000000000000000000000000000000000; then exit 1; fi
+# Use a stub at the mutation boundary to exercise scheduler/journal semantics.
+deploy_update() { printf '%s\n' "$key" >>"$temp/updates"; deploy_record success; deploy_notice success "Mock deployed"; }
+deploy_tick
+[ ! -e "$temp/updates" ]
+rm -f "$DEPLOY_POLL"
+runs="$(jq '.workflow_runs[2].status="completed" | .workflow_runs[2].conclusion="failure"' <<<"$runs")"
+deploy_tick
+[ ! -e "$temp/updates" ]
+rm -f "$DEPLOY_POLL"
+runs="$(jq '.workflow_runs[2].conclusion="success"' <<<"$runs")"
+MOCK_PUBLISH=skipped deploy_tick
+[ ! -e "$temp/updates" ]
+rm -f "$DEPLOY_POLL"
+deploy_tick
+[ "$(cat "$temp/updates")" = 10/1 ]
+rm -f "$DEPLOY_POLL"
+deploy_tick
+[ "$(wc -l <"$temp/updates")" = 1 ]
+deploy_status_json | jq -e '.enabled==true and .last.result=="success" and .state=="success"' >/dev/null
+rm -f "$DEPLOY_POLL"
+DEPLOY_ENABLED=false
+deploy_tick
+deploy_status_json | jq -e '.enabled==false' >/dev/null
+DEPLOY_ENABLED=true
+touch "$RUNDIR/deployment-paused"
+deploy_tick
+deploy_status_json | jq -e '.state=="paused"' >/dev/null
+printf '%s\n' 'github-deploy: production workflow, publication, branch, disabled/paused and durable deduplication passed'
+
+# Test the real mutation decision with a mocked host and registry. The real
+# implementation is restored after the scheduler-only stub above.
+source src/usr/local/emhttp/plugins/ci-runner-farm/include/github-deploy.sh
+rm -f "$RUNDIR/deployment-paused"
+rule="$(deploy_rule_id)"
+key=20/1
+image=ghcr.io/yo-less/notenmanager
+expected_id="sha256:$(printf 'a%.0s' {1..64})"
+old_id="sha256:$(printf 'b%.0s' {1..64})"
+new_id="$expected_id"
+load_cfg() { :; }
+reload_secret_files() { :; }
+deploy_target() {
+  DEPLOY_STACK="$temp"
+  DEPLOY_COMPOSE=(compose --project-directory "$temp" -p notenmanager -f "$temp/docker-compose.yml" -f "$temp/docker-compose.override.yml")
+  DEPLOY_CONTAINER=123456789012
+  DEPLOY_CURRENT_IMAGE="$old_id"
+  DEPLOY_CURRENT_HEALTH=healthy
+}
+deploy_image_id() {
+  if [[ "$1" = *:latest ]]; then printf '%s\n' "$new_id"; else printf '%s\n' "$expected_id"; fi
+}
+deploy_docker() {
+  printf '%s\n' "$*" >>"$temp/docker-calls"
+  case "$1" in
+    pull) return 0 ;;
+    compose)
+      [[ "$*" == *"up -d --no-deps --no-build --pull never --wait --wait-timeout 120 notenmanager" ]] || return 1
+      [ "${MOCK_UP_FAIL:-0}" = 0 ] ;;
+    ps) printf '%s\n' 123456789012 ;;
+    inspect) jq -cn --arg img "$expected_id" '[{Image:$img,State:{Running:true,Health:{Status:"healthy"}}}]' ;;
+    *) return 1 ;;
+  esac
+}
+# A racing latest tag must never result in a Compose mutation.
+new_id="$old_id"
+if deploy_update; then exit 1; fi
+if grep -q '^compose ' "$temp/docker-calls"; then exit 1; fi
+new_id="$expected_id"
+deploy_update
+grep -q 'docker-compose.override.yml up -d --no-deps --no-build --pull never --wait --wait-timeout 120 notenmanager$' "$temp/docker-calls"
+jq -e '.key=="20/1" and .result=="success"' "$DEPLOY_HISTORY" >/dev/null
+# The same image is already running: do not recreate.
+key=21/1
+old_id="$expected_id"
+rm -f "$temp/docker-calls"
+deploy_update
+if grep -q '^compose ' "$temp/docker-calls"; then exit 1; fi
+# A failed update is journalled and cannot be reattempted by the same run.
+key=22/1
+old_id="sha256:$(printf 'b%.0s' {1..64})"
+if MOCK_UP_FAIL=1 deploy_update; then exit 1; fi
+jq -e '.key=="22/1" and .result=="failed"' "$DEPLOY_HISTORY" >/dev/null
+printf '%s\n' 'github-deploy: matching image, compose override, service-only update, health verification and failed mutation passed'

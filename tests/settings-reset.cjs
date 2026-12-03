@@ -33,3 +33,10 @@ assert.ok(source.indexOf('class="crf-control crfs-reset"')<source.indexOf('class
 assert.match(source,/button\.crfs-reset\{[^}]*background:transparent/);
 assert.match(source,/button\.crfs-apply\{[^}]*background:var\(--crf-ok\)/);
 console.log('Settings reset: cancel preserves edits, confirmation restores defaults, Apply remains the primary submit action');
+
+// The deployment editor is plain JS; compile it to detect syntax errors before packaging.
+const editor=source.slice(source.lastIndexOf('<script>')+8,source.lastIndexOf('</script>'));
+new vm.Script(editor);
+assert.match(editor,/Automatic image publication/);
+assert.match(editor,/action:'deployment-choices'/);
+console.log('Deployment editor syntax and discovery controls checked');

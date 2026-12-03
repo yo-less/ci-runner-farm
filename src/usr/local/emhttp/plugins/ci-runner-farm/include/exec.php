@@ -317,6 +317,22 @@ switch ($action) {
     else                  { http_response_code(500); echo crf_json(['ok'=>false,'error'=>'backend unavailable']); }
     break;
 
+  case 'deployment-choices':
+    $repo = $_POST['repo'] ?? '';
+    $branch = $_POST['branch'] ?? '';
+    $workflow = $_POST['workflow'] ?? 'auto';
+    if (!is_string($repo) || !is_string($branch) || !is_string($workflow) ||
+        strlen($repo)>200 || strlen($branch)>200 || strlen($workflow)>200 ||
+        !preg_match('~^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$~D',$repo) ||
+        !preg_match('~^[A-Za-z0-9][A-Za-z0-9._-]*$~D',$branch) ||
+        !preg_match('~^(auto|[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml)$~D',$workflow)) {
+      echo crf_json(['ok'=>false,'error'=>'Invalid repository, branch or workflow']); break;
+    }
+    [$out,$rc] = run_json(escapeshellarg($SCRIPT).' deployment-choices '.escapeshellarg($repo).' '.escapeshellarg($branch).' '.escapeshellarg($workflow));
+    $result=json_decode($out,true);
+    echo $rc===0 && is_array($result) ? crf_json($result) : crf_json(['ok'=>false,'error'=>'Could not read recent GitHub runs. Save the monitored repository first and check Actions read access.']);
+    break;
+
   case 'recommendations-json':
     [$out, $rc] = run_json(escapeshellarg($SCRIPT) . ' recommendations-json');
     if      ($out !== '') { echo $out; }

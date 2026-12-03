@@ -20,13 +20,14 @@ deploy_rule_id() {
 deploy_config_valid() {
   [[ "$DEPLOY_REPO" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$ ]] &&
   [[ "$DEPLOY_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] &&
-  [[ "$DEPLOY_WORKFLOW" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]] &&
+  [[ "${DEPLOY_MODE:-manual}" =~ ^(manual|auto)$ ]] &&
+  { [[ "$DEPLOY_WORKFLOW" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]] || [ "${DEPLOY_MODE:-manual}:$DEPLOY_WORKFLOW" = auto:auto ]; } &&
   [[ "$DEPLOY_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] &&
   [[ "$DEPLOY_SERVICE" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] &&
   [[ "$DEPLOY_DIRECTORY" = /mnt/* && "$DEPLOY_DIRECTORY" != *$'\n'* && "$DEPLOY_DIRECTORY" != *$'\r'* ]] &&
   [[ "${DEPLOY_TAG:-latest}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] &&
   [[ "${DEPLOY_SHA_LENGTH:-12}" =~ ^(7|12|40)$ ]] &&
-  [ -n "$DEPLOY_PUBLISH_STEP" ] || return 1
+  { [ "${DEPLOY_MODE:-manual}" = auto ] || [ -n "$DEPLOY_PUBLISH_STEP" ]; } || return 1
   local repo
   for repo in $GH_REPOS; do
     [ "${repo,,}" != "$DEPLOY_REPO" ] || return 0
@@ -89,16 +90,89 @@ deploy_select_run() {
         sort_by(.run_number,.run_attempt) | last // null end'
 }
 
+# Names are discovery hints, not proof of publication: the registry's
+# exact source, revision, commit tag and production image are checked later.
+deploy_publication_steps() {
+  jq -cs '
+    if length==0 or any(.[];(.jobs|type)!="array") then error("invalid job list")
+    else [map(.jobs[])[] | select(.status=="completed" and .conclusion=="success" and
+      ((["self-hosted","linux","x64","arcon"] - ((.labels // [])|map(ascii_downcase)))|length)==0) |
+      .steps[]? | select(.status=="completed" and .conclusion=="success") | .name | strings] | unique end'
+}
+
 deploy_publish_verified() {
-  local run="$1" attempt="$2" jobs
-  jobs="$(gh_api_pages "/repos/$DEPLOY_REPO/actions/runs/$run/attempts/$attempt/jobs?per_page=100" jobs)" || return 1
-  [ -n "$jobs" ] || return 1
-  jq -es --arg step "$DEPLOY_PUBLISH_STEP" '
-    if any(.[];(.jobs|type)!="array") then error("invalid job list")
-    else any(map(.jobs[])[]; .status=="completed" and .conclusion=="success" and
-      ((["self-hosted","linux","x64","arcon"] - ((.labels // [])|map(ascii_downcase)))|length)==0 and
-      any(.steps[]?; .name==$step and .status=="completed" and .conclusion=="success")) end
-  ' <<<"$jobs" >/dev/null
+  local run="$1" attempt="$2" jobs steps
+  jobs="$(gh_api_pages "/repos/$DEPLOY_REPO/actions/runs/$run/attempts/$attempt/jobs?per_page=100" jobs)" || return 2
+  steps="$(deploy_publication_steps <<<"$jobs")" || return 2
+  jq -e --arg step "$DEPLOY_PUBLISH_STEP" --arg mode "${DEPLOY_MODE:-manual}" '
+    any(.[]; if $mode=="manual" then .==$step
+      else (ascii_downcase | test("\\b(publish|push)\\b") and
+        test("\\b(image|images|docker|container|build|version|commit|ghcr|registry)\\b") and
+        (test("\\b(cache|artifact|report|documentation|docs|test results|runtime|base image)\\b")|not)) end)
+  ' <<<"$steps" >/dev/null
+}
+
+deploy_branch_head() {
+  local response
+  response="$(GH_API_NO_CACHE=1 gh_api GET "/repos/$DEPLOY_REPO/git/ref/heads/$DEPLOY_BRANCH")" || return 1
+  jq -er 'select(.object.type=="commit") | .object.sha | strings | select(test("^[a-f0-9]{40}$"))' <<<"$response"
+}
+
+# Full discovery is explicit opt-in. Consider only the newest attempt of
+# each workflow on the current production commit; ambiguity fails closed.
+deploy_discover_run() {
+  local response="$1" head rows row runid attempt rc=0 selected='' count=0
+  head="$(deploy_branch_head)" || return 2
+  rows="$(jq -c --arg repo "$DEPLOY_REPO" --arg branch "$DEPLOY_BRANCH" --arg head "$head" '
+    if (.workflow_runs|type)!="array" then error("invalid run list")
+    else [.workflow_runs[] | select(
+      ((.head_repository.full_name // "")|ascii_downcase)==$repo and .head_branch==$branch and
+      .head_sha==$head and (.event=="push" or .event=="workflow_dispatch") and
+      (.path|type)=="string" and (.path|test("^\\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$")))] |
+      group_by(.path) | map(max_by([.run_number,.run_attempt])) end' <<<"$response")" || return 2
+  [ "$(jq length <<<"$rows")" -le 12 ] || return 3
+  while IFS= read -r row; do
+    jq -e '.status=="completed" and .conclusion=="success"' <<<"$row" >/dev/null || continue
+    runid="$(jq -er '.id|numbers|select(.>0 and .==floor)' <<<"$row")" || return 2
+    attempt="$(jq -er '.run_attempt|numbers|select(.>0 and .==floor)' <<<"$row")" || return 2
+    rc=0
+    deploy_publish_verified "$runid" "$attempt" || rc=$?
+    [ "$rc" -ne 2 ] || return 2
+    if [ "$rc" = 0 ]; then
+      count=$((count+1)); selected="$row"
+    fi
+  done < <(jq -c '.[]' <<<"$rows")
+  [ "$count" -le 1 ] || return 3
+  printf '%s\n' "${selected:-null}"
+}
+
+# Read-only discovery for Settings. Never expose token, logs or workflow source.
+# Limit to the explicitly monitored repositories and recent branch runs.
+deploy_choices() {
+  local DEPLOY_REPO="$1" DEPLOY_BRANCH="$2" workflow="$3" repo response rows runid attempt jobs steps='[]' workflows
+  [[ "$DEPLOY_REPO" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$ && "$DEPLOY_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+  [[ "$workflow" = auto || "$workflow" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]] || return 1
+  local allowed=false
+  for repo in $GH_REPOS; do [ "${repo,,}" != "$DEPLOY_REPO" ] || allowed=true; done
+  [ "$allowed" = true ] && [ "$CI_PROVIDER" = github ] || return 1
+  response="$(gh_api GET "/repos/$DEPLOY_REPO/actions/runs?per_page=100")" || return 1
+  rows="$(jq -ce --arg repo "$DEPLOY_REPO" --arg branch "$DEPLOY_BRANCH" '
+    if (.workflow_runs|type)!="array" then error("invalid runs")
+    else [.workflow_runs[] | select(((.head_repository.full_name // "")|ascii_downcase)==$repo and
+      .head_branch==$branch and (.event=="push" or .event=="workflow_dispatch") and
+      (.path|type)=="string" and (.path|test("^\\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$")))] end' <<<"$response")" || return 1
+  workflows="$(jq -c '[.[] | .path|split("/")|last] | unique' <<<"$rows")" || return 1
+  if [ "$workflow" != auto ]; then
+    local run
+    run="$(jq -c --arg path ".github/workflows/$workflow" '[.[]|select(.path==$path and .status=="completed" and .conclusion=="success")]|max_by([.run_number,.run_attempt]) // null' <<<"$rows")" || return 1
+    if [ "$run" != null ]; then
+      runid="$(jq -er '.id|numbers|select(.>0 and .==floor)' <<<"$run")" || return 1
+      attempt="$(jq -er '.run_attempt|numbers|select(.>0 and .==floor)' <<<"$run")" || return 1
+      jobs="$(gh_api_pages "/repos/$DEPLOY_REPO/actions/runs/$runid/attempts/$attempt/jobs?per_page=100" jobs)" || return 1
+      steps="$(deploy_publication_steps <<<"$jobs")" || return 1
+    fi
+  fi
+  jq -cn --argjson workflows "$workflows" --argjson steps "$steps" '{ok:true,workflows:$workflows,steps:$steps}'
 }
 
 deploy_head_matches() {
@@ -234,7 +308,7 @@ deploy_update() {
 }
 
 deploy_tick_locked() {
-  local GH_API_BACKGROUND=1 rule run last key sha id attempt image response now old last_poll
+  local GH_API_BACKGROUND=1 rule run last key sha id attempt image response now old last_poll rc=0
   deploy_active && jit_daemon_running || return 0
   rule="$(deploy_rule_id)" || return 1
   if ! deploy_config_valid; then
@@ -247,9 +321,27 @@ deploy_tick_locked() {
   [[ "$last_poll" =~ ^[0-9]{1,12}$ ]] || last_poll=0
   if [ "$old" = "$rule" ] && [ "$((now-last_poll))" -lt 60 ] && [ "$now" -ge "$last_poll" ]; then return 0; fi
   printf '%s %s\n' "$rule" "$now" >"$DEPLOY_POLL" || return 1
-  response="$(gh_api GET "/repos/$DEPLOY_REPO/actions/runs?per_page=100")" &&
-    [ -n "$response" ] && run="$(deploy_select_run <<<"$response")" ||
+  response="$(gh_api GET "/repos/$DEPLOY_REPO/actions/runs?per_page=100")" && [ -n "$response" ] ||
     { deploy_notice error "Cannot check GitHub deployment workflow. Check Actions read access."; return 1; }
+  if [ "${DEPLOY_MODE:-manual}:$DEPLOY_WORKFLOW" = auto:auto ]; then
+    run="$(deploy_discover_run "$response")" || rc=$?
+    case "$rc" in
+      0) ;;
+      3) deploy_notice error "Multiple publishing workflows or too many candidates. Select a specific workflow in Settings."; return 1 ;;
+      *) deploy_notice error "Cannot verify image-publishing workflows on GitHub."; return 1 ;;
+    esac
+    if [ "$run" = null ]; then
+      deploy_notice monitoring "No successful image-publishing workflow detected for the current production commit."
+      return 0
+    fi
+  else
+    run="$(deploy_select_run <<<"$response")" ||
+      { deploy_notice error "Cannot read GitHub workflow metadata."; return 1; }
+    if [ "$run" = null ]; then
+      deploy_notice error "No recent production runs found for $DEPLOY_WORKFLOW. Check workflow filename and branch in Settings."
+      return 1
+    fi
+  fi
   if ! jq -e '.status=="completed" and .conclusion=="success"' <<<"$run" >/dev/null; then
     deploy_notice monitoring "Waiting for the newest production workflow to succeed."
     return 0
@@ -269,8 +361,20 @@ deploy_tick_locked() {
     fi
     return 0
   fi
-  if ! deploy_publish_verified "$id" "$attempt" || ! deploy_head_matches "$sha"; then
-    deploy_notice monitoring "Waiting for verified Arcon image publication at the current production commit."
+  if ! deploy_head_matches "$sha"; then
+    deploy_notice monitoring "The production branch has advanced. Waiting for its current build."
+    return 0
+  fi
+  rc=0
+  deploy_publish_verified "$id" "$attempt" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ "$rc" = 2 ]; then
+      deploy_notice error "Cannot verify publishing job metadata. Check GitHub access or retry later."
+    elif [ "${DEPLOY_MODE:-manual}" = auto ]; then
+      deploy_notice error "No successful image publication step detected on an Arcon runner. Select the workflow and publication step manually if necessary."
+    else
+      deploy_notice error "Publication step '$DEPLOY_PUBLISH_STEP' not verified. Check its exact name and Arcon runner labels, or use automatic detection."
+    fi
     return 0
   fi
   deploy_update
@@ -299,7 +403,8 @@ deploy_rules_json() {
     elif any(.[]; type!="object" or
       ([.enabled,.repo,.branch,.workflow,.step,.project,.service,.directory,.tag,.shaLength] |
        any(.[]; if type!="string" then true else length>1024 or (explode|any(.<32)) end)) or
-      (.enabled!="true" and .enabled!="false")) then error("invalid deployment rule")
+      (.enabled!="true" and .enabled!="false") or
+      ((.mode // "manual")!="manual" and (.mode // "manual")!="auto")) then error("invalid deployment rule")
     elif ([.[] | select(.enabled=="true") | [.project,.service]] | length) !=
          ([.[] | select(.enabled=="true") | [.project,.service]] | unique | length) then error("duplicate enabled target")
     else . end'
@@ -316,18 +421,20 @@ deploy_bind_rule() {
   DEPLOY_SERVICE="$(jq -er '.service' <<<"$row")" &&
   DEPLOY_DIRECTORY="$(jq -er '.directory' <<<"$row")" &&
   DEPLOY_TAG="$(jq -er '.tag' <<<"$row")" &&
-  DEPLOY_SHA_LENGTH="$(jq -er '.shaLength' <<<"$row")"
+  DEPLOY_SHA_LENGTH="$(jq -er '.shaLength' <<<"$row")" &&
+  DEPLOY_MODE="$(jq -er '.mode // "manual" | select(.=="manual" or .=="auto")' <<<"$row")"
 }
 
 deploy_rule_still_enabled() (
-  local wanted="$1" rows row
+  local wanted="$1" rows row expected_mode="${DEPLOY_MODE:-manual}"
   # The reload runs in a subshell: never clobber the active rule's values.
   load_cfg
   reload_secret_files || return 1
   rows="$(deploy_rules_json)" || return 1
   while IFS= read -r row; do
     deploy_bind_rule "$row" || return 1
-    if deploy_active && deploy_config_valid && [ "$(deploy_rule_id)" = "$wanted" ]; then
+    if deploy_active && deploy_config_valid && [ "$(deploy_rule_id)" = "$wanted" ] &&
+      [ "${DEPLOY_MODE:-manual}" = "$expected_mode" ]; then
       return 0
     fi
   done < <(jq -c '.[]' <<<"$rows")

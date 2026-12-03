@@ -147,3 +147,41 @@ if DEPLOY_RULES=garbage deploy_rules_json >/dev/null 2>&1; then exit 1; fi
 dup="$(deploy_rules_json | jq -c '.[0] as $r | .+[$r]' | base64 -w0)"
 if DEPLOY_RULES="$dup" deploy_rules_json >/dev/null 2>&1; then exit 1; fi
 printf '%s\n' 'github-deploy: multi-target isolation, disabled target and duplicate validation passed'
+
+# Automatic detection does not rely on the configured legacy publication name.
+DEPLOY_MODE=auto
+DEPLOY_REPO=yo-less/compass
+DEPLOY_WORKFLOW=image.yml
+DEPLOY_PUBLISH_STEP="Outdated step name"
+GH_REPOS="yo-less/compass yo-less/notenmanager"
+gh_api_pages() {
+  local name="Publish commit-addressable image"
+  [[ "$1" = */attempts/1/jobs\?* ]] || return 1
+  jq -cn --arg name "${MOCK_STEP:-$name}" --arg conclusion "${MOCK_PUBLISH:-success}" \
+    '{jobs:[{status:"completed",conclusion:"success",labels:["self-hosted","linux","x64","arcon"],steps:[{name:$name,status:"completed",conclusion:$conclusion}]}]}'
+}
+deploy_publish_verified 10 1
+if MOCK_STEP="Publish runtime image" deploy_publish_verified 10 1; then exit 1; fi
+if MOCK_STEP="Push build cache" deploy_publish_verified 10 1; then exit 1; fi
+MOCK_STEP="Build and publish Current" deploy_publish_verified 10 1
+MOCK_STEP="Publish version, commit and latest" deploy_publish_verified 10 1
+if MOCK_STEP="Upload test results" deploy_publish_verified 10 1; then exit 1; fi
+if MOCK_PUBLISH=skipped deploy_publish_verified 10 1; then exit 1; fi
+DEPLOY_MODE=manual
+if deploy_publish_verified 10 1; then exit 1; fi
+DEPLOY_MODE=auto
+DEPLOY_WORKFLOW=auto
+deploy_config_valid
+runs="$(jq -cn --arg sha "$sha" '{workflow_runs:[
+  {id:11,run_number:1,run_attempt:1,event:"push",head_repository:{full_name:"yo-less/compass"},head_branch:"main",path:".github/workflows/image.yml",status:"completed",conclusion:"success",head_sha:$sha},
+  {id:12,run_number:2,run_attempt:1,event:"push",head_repository:{full_name:"yo-less/compass"},head_branch:"main",path:".github/workflows/test.yml",status:"completed",conclusion:"failure",head_sha:$sha}
+]}')"
+[ "$(deploy_discover_run "$runs"|jq .id)" = 11 ]
+ambiguous="$(jq '.workflow_runs[1].conclusion="success"' <<<"$runs")"
+rc=0
+deploy_discover_run "$ambiguous" || rc=$?
+[ "$rc" = 3 ]
+choices="$(deploy_choices yo-less/compass main image.yml)"
+jq -e '.ok and (.workflows|index("image.yml"))!=null and (.steps|index("Publish commit-addressable image"))!=null' <<<"$choices" >/dev/null
+if deploy_choices yo-less/unmonitored main auto; then exit 1; fi
+printf '%s\n' 'github-deploy: automatic publication, ambiguous discovery, manual override and read-only workflow choices passed'

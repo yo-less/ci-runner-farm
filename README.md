@@ -1269,3 +1269,7 @@ accept jobs, and active or unbounded jobs can still exhaust a filesystem.
 Choose production floors and a concurrent-build envelope from measured builds,
 then qualify pressure/recovery and repeated builds on the native filesystem.
 Do not treat one free-space snapshot or an admission pass as capacity proof.
+
+### Deployment discovery
+
+New presets use automatic publication detection. Existing rules retain their exact manual selection until changed. In automatic mode, a specific workflow may be selected or `auto` may discover a unique publishing workflow on the current production commit. Discovery recognizes successful image-publishing step names, not runtime/cache/artifact publication; ambiguous results require manual selection. `Discover from GitHub` suggests recent production workflow filenames and successful Arcon job steps. Image source/revision, commit tag, production tag identity and health checks remain mandatory. No workflow is triggered by discovery.

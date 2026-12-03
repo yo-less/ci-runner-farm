@@ -472,7 +472,7 @@ _(Run jobs as root)_:
 ### Automatic deployment
 
 <div id="crfs-deploy-editor">
-  <p class="crf-muted">Choose trusted production workflows and running Compose services. Deployments are serialized; each target has its own journal and health verification. Apply saves the list. New targets are disabled until explicitly enabled.</p>
+  <p class="crf-muted">Choose trusted production workflows and running Compose services. Automatic detection finds successful image-publication steps and verifies the actual published commit image. Select a specific workflow if several publish images. Deployments are serialized; each target has its own journal and health verification. Apply saves the list. New targets are disabled until explicitly enabled.</p>
   <input type="hidden" name="DEPLOY_RULES" id="crfs-deploy-rules" value="<?=crf_g($cfg,'DEPLOY_RULES')?>">
   <div id="crfs-deploy-list"></div>
   <div class="crfs-deploy-add"><select id="crfs-deploy-preset" aria-label="Deployment preset"><option value="custom">Custom target</option><option value="notenmanager">Notenmanager</option><option value="compass">Compass</option><option value="atlas">Atlas Current</option></select><button type="button" class="crf-control" id="crfs-deploy-add">Add deployment target</button></div>
@@ -978,6 +978,9 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   .crfs-deploy-row summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
   .crfs-deploy-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:12px 0}
   .crfs-deploy-fields label{display:flex;flex-direction:column;gap:4px;font-size:12px}
+  .crfs-deploy-fields label[hidden]{display:none!important}
+  .crfs-deploy-fields label.crfs-deploy-enable{flex-direction:row;align-items:center;justify-content:flex-start;gap:8px}
+  .crfs-deploy-fields label.crfs-deploy-enable input{width:auto;margin:0}
   .crfs-deploy-fields input,.crfs-deploy-fields select{width:100%;margin:0;box-sizing:border-box}
   .crfs-deploy-add{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .crfs-deploy-add select{margin:0}
@@ -1159,11 +1162,11 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
   const hidden=document.getElementById('crfs-deploy-rules'), list=document.getElementById('crfs-deploy-list');
   if(!hidden||!list)return;
   const form=hidden.form, error=document.getElementById('crfs-deploy-error');
-  const legacy=()=>({enabled:form.elements.DEPLOY_ENABLED.value,repo:form.elements.DEPLOY_REPO.value,branch:form.elements.DEPLOY_BRANCH.value,workflow:form.elements.DEPLOY_WORKFLOW.value,step:form.elements.DEPLOY_PUBLISH_STEP.value,project:form.elements.DEPLOY_PROJECT.value,service:form.elements.DEPLOY_SERVICE.value,directory:form.elements.DEPLOY_DIRECTORY.value,tag:'latest',shaLength:'12'});
+  const legacy=()=>({enabled:form.elements.DEPLOY_ENABLED.value,repo:form.elements.DEPLOY_REPO.value,branch:form.elements.DEPLOY_BRANCH.value,workflow:form.elements.DEPLOY_WORKFLOW.value,step:form.elements.DEPLOY_PUBLISH_STEP.value,project:form.elements.DEPLOY_PROJECT.value,service:form.elements.DEPLOY_SERVICE.value,directory:form.elements.DEPLOY_DIRECTORY.value,tag:'latest',shaLength:'12',mode:'manual'});
   const preset=(name)=>{
-    const base={enabled:'false',repo:'',branch:'main',workflow:'',step:'',project:'',service:'',directory:'',tag:'latest',shaLength:'12'};
+    const base={enabled:'false',repo:'',branch:'main',workflow:'auto',step:'',project:'',service:'',directory:'',tag:'latest',shaLength:'12',mode:'auto'};
     if(name==='notenmanager')return {...base,repo:'yo-less/notenmanager',workflow:'build.yml',step:'Publish version, commit and latest',project:'notenmanager',service:'notenmanager',directory:'/mnt/main/docker/compose-files/notenmanager'};
-    if(name==='compass')return {...base,repo:'yo-less/compass',workflow:'image.yml',step:'Build and publish',project:'compass',service:'compass',directory:'/mnt/main/docker/compose-files/compass'};
+    if(name==='compass')return {...base,repo:'yo-less/compass',workflow:'image.yml',step:'Publish commit-addressable image',project:'compass',service:'compass',directory:'/mnt/main/docker/compose-files/compass'};
     if(name==='atlas')return {...base,repo:'yo-less/atlas',workflow:'build-current.yml',step:'Build and publish Current',project:'atlas-current',service:'',directory:'/mnt/main/docker/compose-files/atlas-current',tag:'current-latest'};
     return base;
   };
@@ -1171,10 +1174,11 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
   try{
     rules=hidden.value?JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(hidden.value),c=>c.charCodeAt(0)))):[legacy()];
     if(!Array.isArray(rules)||rules.length>20||rules.some(r=>!r||typeof r!=='object'||Array.isArray(r)||!['true','false'].includes(r.enabled)||['repo','branch','workflow','step','project','service','directory','tag','shaLength'].some(k=>typeof r[k]!=='string')))throw Error('invalid list');
+    rules.forEach(r=>{r.mode=r.mode??'manual';if(!['auto','manual'].includes(r.mode))throw Error('invalid detection mode');});
   }catch{rules=[];invalid=true;error.textContent='Saved deployment list is unreadable. Reset to defaults before replacing it.';}
   const encode=()=>btoa(Array.from(new TextEncoder().encode(JSON.stringify(rules)),b=>String.fromCharCode(b)).join(''));
   const save=()=>{if(!invalid)hidden.value=encode();};
-  const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow filename'],['step','Publication step'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
+  const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow (filename or auto)'],['step','Publication step (manual mode)'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
   function render(){
     list.replaceChildren();
     for(const [index,rule] of rules.entries()){
@@ -1186,7 +1190,17 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
       const enabled=document.createElement('label'), toggle=document.createElement('input');
       toggle.type='checkbox';toggle.checked=rule.enabled==='true';
       toggle.addEventListener('change',()=>{rule.enabled=String(toggle.checked);heading();save();});
+      enabled.className='crfs-deploy-enable';
       enabled.append(toggle,document.createTextNode('Enable automatic deployment'));fieldsBox.append(enabled);
+      const modeLabel=document.createElement('label');modeLabel.textContent='Build detection';
+      const mode=document.createElement('select');
+      for(const [value,label] of [['auto','Automatic image publication'],['manual','Exact publication step']]){
+        const option=document.createElement('option');option.value=value;option.textContent=label;mode.append(option);
+      }
+      mode.value=rule.mode;modeLabel.append(mode);fieldsBox.append(modeLabel);
+      const controls={};const fieldLabels={};
+      const syncMode=()=>{fieldLabels.step.hidden=rule.mode==='auto';};
+      mode.addEventListener('change',()=>{rule.mode=mode.value;syncMode();save();});
       for(const [key,label] of fields){
         const field=document.createElement('label');field.textContent=label;
         const input=document.createElement(key==='shaLength'?'select':'input');
@@ -1194,9 +1208,35 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
         else{input.type='text';input.maxLength=1024;}
         input.value=rule[key]??'';
         input.addEventListener('input',()=>{rule[key]=input.value;heading();save();});
-        field.append(input);fieldsBox.append(field);
+        field.append(input);fieldsBox.append(field);controls[key]=input;fieldLabels[key]=field;
       }
+      for(const key of ['workflow','step']){
+        const data=document.createElement('datalist');data.id='crfs-deploy-'+index+'-'+key;
+        controls[key].setAttribute('list',data.id);fieldLabels[key].append(data);
+        controls[key]._choices=data;
+      }
+      syncMode();
       row.append(fieldsBox);
+      const discover=document.createElement('button');discover.type='button';discover.className='crf-control';discover.textContent='Discover from GitHub';
+      const discovery=document.createElement('p');discovery.className='crf-muted';discovery.setAttribute('role','status');
+      discover.addEventListener('click',async()=>{
+        const repo=rule.repo,branch=rule.branch,workflow=rule.workflow||'auto';
+        discover.disabled=true;discovery.textContent='Reading recent production runs…';
+        try{
+          const result=await crfPost({action:'deployment-choices',repo,branch,workflow});
+          if(!result?.ok)throw Error(result?.error||'GitHub discovery failed.');
+          if(rule.repo!==repo||rule.branch!==branch||(rule.workflow||'auto')!==workflow){discovery.textContent='Settings changed. Run discovery again.';return;}
+          for(const [key,values] of [['workflow',['auto',...(result.workflows||[])]],['step',result.steps||[]]]){
+            controls[key]._choices.replaceChildren();
+            for(const value of values){const option=document.createElement('option');option.value=value;controls[key]._choices.append(option);}
+          }
+          discovery.textContent=(result.workflows||[]).length+' recent workflows; '+(result.steps||[]).length+' successful Arcon steps. Choose from the workflow and step suggestions. For all workflows enter auto and choose automatic detection.';
+          if(workflow!=='auto'&&!(result.workflows||[]).includes(workflow))discovery.textContent='Configured workflow was not found. Choose a discovered filename or auto.';
+          else if(rule.mode==='manual'&&!(result.steps||[]).includes(rule.step))discovery.textContent='Configured publication step was not found in the latest successful run. Choose a discovered step or automatic detection.';
+        }catch(e){discovery.textContent=String(e.message||e);}
+        finally{discover.disabled=false;}
+      });
+      row.append(discover,discovery);
       const remove=document.createElement('button');remove.type='button';remove.className='crf-control';remove.textContent='Remove target';
       remove.addEventListener('click',()=>{rules.splice(index,1);save();render();});row.append(remove);
       list.append(row);
@@ -1207,7 +1247,8 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     rules.push(preset(document.getElementById('crfs-deploy-preset').value));save();render();list.lastElementChild.open=true;
   });
   form.addEventListener('submit',event=>{
-    if(invalid||rules.some(r=>r.enabled==='true'&&fields.some(([k])=>!r[k]))||
+    if(invalid||rules.some(r=>r.enabled==='true'&&fields.some(([k])=>!r[k]&&!(k==='step'&&r.mode==='auto')))||
+       rules.some(r=>r.enabled==='true'&&r.mode==='manual'&&r.workflow==='auto')||
        new Set(rules.filter(r=>r.enabled==='true').map(r=>r.project+'/'+r.service)).size!==rules.filter(r=>r.enabled==='true').length||
        encode().length>32768){
       event.preventDefault();window.crfSettingsSelectDeployments?.();error.textContent='Automatic deployment: check required fields, duplicate targets and configuration size.';return;

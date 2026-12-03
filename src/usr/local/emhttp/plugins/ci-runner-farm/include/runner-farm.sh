@@ -5782,6 +5782,8 @@ case "${1:-status}" in
   github-jit-status) jit_status_json ;;
   github-jit-deploy-tick) deploy_tick ;;
   deployment-choices) deploy_choices "${2:-}" "${3:-}" "${4:-auto}" ;;
+  deployment-catalog) deploy_catalog_repos ;;
+  deployment-targets) deploy_catalog_targets "${2:-}" ;;
   host-buildkit-tick) host_buildkit_tick ;;
   boot-autostart)   cmd_boot_autostart ;;
   docker-stopping)  cmd_docker_stopping ;;

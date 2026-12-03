@@ -484,3 +484,55 @@ deploy_status_json() {
   output="$(deploy_each_rule deploy_single_status_json)" || return 1
   jq -cs '{enabled:(length>0),targets:.}' <<<"$output"
 }
+
+# Read-only inventory for the settings editor. Only return repository identity
+# and Compose metadata; never return environment values or health-check output.
+deploy_catalog_targets() {
+  local repo="$1" ids raw
+  [[ "$repo" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$ ]] || return 1
+  ids="$(deploy_docker ps -q --no-trunc --filter label=com.docker.compose.project)" || return 1
+  if [ -z "$ids" ]; then printf '[]\n'; return; fi
+  local -a containers=()
+  local id
+  for id in $ids; do
+    [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+    containers+=("$id")
+  done
+  raw="$(deploy_docker inspect "${containers[@]}")" || return 1
+  jq -ce --arg repo "$repo" '
+    if type!="array" then error("invalid inventory") else
+    [ .[] | select(.State.Running==true and (.State.Health.Status|type)=="string") |
+      .Config.Labels as $l | .Config.Image as $image |
+      select(($image|type)=="string" and ($image|startswith("ghcr.io/"+$repo+":"))) |
+      {project:$l["com.docker.compose.project"],service:$l["com.docker.compose.service"],
+       directory:$l["com.docker.compose.project.working_dir"],tag:($image|split(":")|last)} |
+      select(([.project,.service,.directory,.tag]|all(.[];type=="string" and length>0)) and
+        (.directory|startswith("/mnt/")) and (.tag|test("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"))) ] |
+    group_by([.project,.service]) | map(select(length==1)|.[0]) end' <<<"$raw"
+}
+
+deploy_catalog_repos() {
+  local owner="${GH_OWNER,,}" page response rows count endpoint all='[]' truncated=false
+  [[ "$owner" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ "$CI_PROVIDER" = github ] || return 1
+  if [ -n "${GH_APP_ID:-}" ]; then
+    endpoint="/installation/repositories?per_page=100"
+  elif [ "$GH_SCOPE" = org ]; then
+    endpoint="/orgs/$owner/repos?type=all&per_page=100"
+  else
+    endpoint="/user/repos?affiliation=owner&visibility=all&per_page=100"
+  fi
+  for page in {1..10}; do
+    response="$(gh_api GET "$endpoint&page=$page")" || return 1
+    rows="$(jq -ce 'if type=="array" then . elif (.repositories|type)=="array" then .repositories else error("invalid repository response") end' <<<"$response")" || return 1
+    count="$(jq length <<<"$rows")" || return 1
+    rows="$(jq -c --arg owner "$owner" '
+      [.[] | select((.owner.login//""|ascii_downcase)==$owner and .archived!=true and .disabled!=true) |
+       {repo:(.full_name|ascii_downcase),branch:.default_branch,private:(.private==true)} |
+       select((.repo|test("^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$")) and
+         (.branch|type)=="string")]' <<<"$rows")" || return 1
+    all="$(jq -cn --argjson a "$all" --argjson b "$rows" '$a+$b|unique_by(.repo)')" || return 1
+    [ "$count" -ge 100 ] || break
+    [ "$page" -ne 10 ] || truncated=true
+  done
+  jq -cn --argjson repositories "$all" --argjson truncated "$truncated" '{ok:true,repositories:$repositories,truncated:$truncated}'
+}

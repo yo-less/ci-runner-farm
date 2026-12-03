@@ -185,3 +185,22 @@ choices="$(deploy_choices yo-less/compass main image.yml)"
 jq -e '.ok and (.workflows|index("image.yml"))!=null and (.steps|index("Publish commit-addressable image"))!=null' <<<"$choices" >/dev/null
 if deploy_choices yo-less/unmonitored main auto; then exit 1; fi
 printf '%s\n' 'github-deploy: automatic publication, ambiguous discovery, manual override and read-only workflow choices passed'
+
+# Local inventory uses the live Compose labels and tag, not the preset.
+deploy_docker(){
+  case "$1" in
+    ps) printf '%s\n' 123456789012 ;;
+    inspect) jq -cn '[{State:{Running:true,Health:{Status:"healthy"}},Config:{Image:"ghcr.io/yo-less/atlas:current-latest",Labels:{"com.docker.compose.project":"atlas-current","com.docker.compose.service":"atlas","com.docker.compose.project.working_dir":"/mnt/main/docker/compose-files/atlas"},Env:["PRIVATE=do-not-expose"]}},{State:{Running:true},Config:{Image:"ghcr.io/yo-less/atlas:current-latest",Labels:{"com.docker.compose.project":"atlas-current","com.docker.compose.service":"helper","com.docker.compose.project.working_dir":"/mnt/main/docker/compose-files/atlas"}}}]' ;;
+    *) return 1 ;;
+  esac
+}
+inventory="$(deploy_catalog_targets yo-less/atlas)"
+jq -e 'length==1 and .[0].service=="atlas" and .[0].directory=="/mnt/main/docker/compose-files/atlas" and .[0].tag=="current-latest" and (.[0]|keys|length)==4' <<<"$inventory" >/dev/null
+[ "$(deploy_catalog_targets yo-less/compass)" = '[]' ]
+GH_OWNER=yo-less; GH_SCOPE=repo; GH_APP_ID=''
+gh_api(){
+  [[ "$2" = '/user/repos?affiliation=owner&visibility=all&per_page=100&page=1' ]] || return 1
+  jq -cn '[{owner:{login:"yo-less"},full_name:"yo-less/atlas",default_branch:"main",private:true},{owner:{login:"other"},full_name:"other/private",default_branch:"main",private:true},{owner:{login:"yo-less"},full_name:"yo-less/archived",default_branch:"main",archived:true}]'
+}
+deploy_catalog_repos | jq -e '.ok and (.repositories|length)==1 and .repositories[0].repo=="yo-less/atlas" and .repositories[0].private' >/dev/null
+printf '%s\n' 'github-deploy: repository catalog and safe Compose inventory passed'

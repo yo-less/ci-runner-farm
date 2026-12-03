@@ -40,3 +40,7 @@ new vm.Script(editor);
 assert.match(editor,/Automatic image publication/);
 assert.match(editor,/action:'deployment-choices'/);
 console.log('Deployment editor syntax and discovery controls checked');
+
+assert.match(editor,/action:'deployment-catalog'/);
+assert.match(editor,/action:'deployment-targets'/);
+assert.match(editor,/rule.enabled='false'/);

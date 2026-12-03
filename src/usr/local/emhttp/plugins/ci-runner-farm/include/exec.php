@@ -317,6 +317,21 @@ switch ($action) {
     else                  { http_response_code(500); echo crf_json(['ok'=>false,'error'=>'backend unavailable']); }
     break;
 
+  case 'deployment-catalog':
+    [$out,$rc] = run_json(escapeshellarg($SCRIPT).' deployment-catalog');
+    $result=json_decode($out,true);
+    echo $rc===0 && is_array($result) ? crf_json($result) : crf_json(['ok'=>false,'error'=>'Could not list repositories for the saved GitHub owner. Check credentials and repository access.']);
+    break;
+  case 'deployment-targets':
+    $repo = $_POST['repo'] ?? '';
+    if (!is_string($repo) || strlen($repo)>200 || !preg_match('~^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$~D',$repo)) {
+      echo crf_json(['ok'=>false,'error'=>'Invalid repository']); break;
+    }
+    [$out,$rc] = run_json(escapeshellarg($SCRIPT).' deployment-targets '.escapeshellarg($repo));
+    $result=json_decode($out,true);
+    echo $rc===0 && is_array($result) ? crf_json(['ok'=>true,'targets'=>$result]) : crf_json(['ok'=>false,'error'=>'Could not inspect running Compose services']);
+    break;
+
   case 'deployment-choices':
     $repo = $_POST['repo'] ?? '';
     $branch = $_POST['branch'] ?? '';

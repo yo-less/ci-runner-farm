@@ -476,6 +476,12 @@ _(Run jobs as root)_:
   <input type="hidden" name="DEPLOY_RULES" id="crfs-deploy-rules" value="<?=crf_g($cfg,'DEPLOY_RULES')?>">
   <div id="crfs-deploy-list"></div>
   <div class="crfs-deploy-add"><select id="crfs-deploy-preset" aria-label="Deployment preset"><option value="custom">Custom target</option><option value="notenmanager">Notenmanager</option><option value="compass">Compass</option><option value="atlas">Atlas Current</option></select><button type="button" class="crf-control" id="crfs-deploy-add">Add deployment target</button></div>
+  <div class="crfs-deploy-add" style="margin-top:12px">
+    <button type="button" class="crf-control" id="crfs-deploy-browse">Browse GitHub repositories</button>
+    <select id="crfs-deploy-repository" aria-label="GitHub repository" hidden></select>
+    <button type="button" class="crf-control" id="crfs-deploy-repository-add" hidden>Add selected repository</button>
+  </div>
+  <p id="crfs-deploy-catalog-status" role="status" class="crf-muted"></p>
   <p id="crfs-deploy-error" role="status" class="crf-muted"></p>
 </div>
 
@@ -984,6 +990,10 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   .crfs-deploy-fields input,.crfs-deploy-fields select{width:100%;margin:0;box-sizing:border-box}
   .crfs-deploy-add{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .crfs-deploy-add select{margin:0}
+  .crfs-deploy-add [hidden]{display:none!important}
+  .crfs-deploy-local{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .crfs-deploy-local select{max-width:100%;margin:0}
+  .crfs-deploy-local [hidden]{display:none!important}
   .crfs-section-nav{display:flex;flex-wrap:wrap;gap:6px 14px;padding:12px 14px;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-raised)}
   .crfs-section-nav button{appearance:none;min-width:0;width:auto;height:auto;margin:0;padding:4px 0;background:none;color:var(--text-color);border:0;border-bottom:1px solid var(--crf-edge);text-transform:none;letter-spacing:normal;font:inherit;cursor:pointer}
   .crfs-section-nav button:focus-visible{outline:2px solid var(--crf-accent);outline-offset:3px}
@@ -1167,7 +1177,7 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     const base={enabled:'false',repo:'',branch:'main',workflow:'auto',step:'',project:'',service:'',directory:'',tag:'latest',shaLength:'12',mode:'auto'};
     if(name==='notenmanager')return {...base,repo:'yo-less/notenmanager',workflow:'build.yml',step:'Publish version, commit and latest',project:'notenmanager',service:'notenmanager',directory:'/mnt/main/docker/compose-files/notenmanager'};
     if(name==='compass')return {...base,repo:'yo-less/compass',workflow:'image.yml',step:'Publish commit-addressable image',project:'compass',service:'compass',directory:'/mnt/main/docker/compose-files/compass'};
-    if(name==='atlas')return {...base,repo:'yo-less/atlas',workflow:'build-current.yml',step:'Build and publish Current',project:'atlas-current',service:'',directory:'/mnt/main/docker/compose-files/atlas-current',tag:'current-latest'};
+    if(name==='atlas')return {...base,repo:'yo-less/atlas',workflow:'build-current.yml',step:'Build and publish Current',project:'atlas-current',service:'atlas',directory:'',tag:'current-latest'};
     return base;
   };
   let rules, invalid=false;
@@ -1179,6 +1189,14 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
   const encode=()=>btoa(Array.from(new TextEncoder().encode(JSON.stringify(rules)),b=>String.fromCharCode(b)).join(''));
   const save=()=>{if(!invalid)hidden.value=encode();};
   const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow (filename or auto)'],['step','Publication step (manual mode)'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
+  function applyTarget(rule,target){
+    for(const key of ['project','service','directory','tag'])rule[key]=target[key];
+  }
+  async function localTargets(repo){
+    const result=await crfPost({action:'deployment-targets',repo});
+    if(!result?.ok)throw Error(result?.error||'Compose discovery failed.');
+    return result.targets||[];
+  }
   function render(){
     list.replaceChildren();
     for(const [index,rule] of rules.entries()){
@@ -1237,6 +1255,34 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
         finally{discover.disabled=false;}
       });
       row.append(discover,discovery);
+      const local=document.createElement('div');local.className='crfs-deploy-local';
+      const scan=document.createElement('button');scan.type='button';scan.className='crf-control';scan.textContent='Detect Compose target';
+      const targetSelect=document.createElement('select');targetSelect.hidden=true;targetSelect.setAttribute('aria-label','Running Compose service');
+      const use=document.createElement('button');use.type='button';use.className='crf-control';use.textContent='Use selected service';use.hidden=true;
+      const localStatus=document.createElement('span');localStatus.className='crf-muted';localStatus.setAttribute('role','status');
+      let found=[],foundRepo='';
+      const choose=target=>{
+        if(rule.repo!==foundRepo){localStatus.textContent='Repository changed. Detect again.';return;}
+        applyTarget(rule,target);
+        for(const key of ['project','service','directory','tag'])controls[key].value=rule[key];
+        save();localStatus.textContent='Compose target filled from running container. Review and Apply.';
+      };
+      scan.addEventListener('click',async()=>{
+        scan.disabled=true;targetSelect.hidden=true;use.hidden=true;foundRepo=rule.repo;
+        localStatus.textContent='Inspecting running Compose services…';
+        try{
+          found=await localTargets(foundRepo);
+          if(rule.repo!==foundRepo){localStatus.textContent='Repository changed. Detect again.';return;}
+          if(found.length===1){choose(found[0]);return;}
+          if(!found.length){localStatus.textContent='No matching running Compose service with a health check. Check the image or enter the target manually.';return;}
+          targetSelect.replaceChildren();
+          found.forEach((target,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=target.project+' / '+target.service+' · '+target.tag+' · '+target.directory;targetSelect.append(option);});
+          targetSelect.hidden=false;use.hidden=false;localStatus.textContent='Choose the intended service.';
+        }catch(e){localStatus.textContent=String(e.message||e);}
+        finally{scan.disabled=false;}
+      });
+      use.addEventListener('click',()=>{const target=found[Number(targetSelect.value)];if(target)choose(target);});
+      local.append(scan,targetSelect,use,localStatus);row.append(local);
       const remove=document.createElement('button');remove.type='button';remove.className='crf-control';remove.textContent='Remove target';
       remove.addEventListener('click',()=>{rules.splice(index,1);save();render();});row.append(remove);
       list.append(row);
@@ -1246,12 +1292,54 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     if(invalid||rules.length>=20)return;
     rules.push(preset(document.getElementById('crfs-deploy-preset').value));save();render();list.lastElementChild.open=true;
   });
+  const browse=document.getElementById('crfs-deploy-browse'), repoSelect=document.getElementById('crfs-deploy-repository'), repoAdd=document.getElementById('crfs-deploy-repository-add'), catalogStatus=document.getElementById('crfs-deploy-catalog-status');
+  let catalog=[];
+  browse.addEventListener('click',async()=>{
+    browse.disabled=true;catalogStatus.textContent='Reading repositories for the saved GitHub owner…';
+    try{
+      const data=await crfPost({action:'deployment-catalog'});
+      if(!data?.ok)throw Error(data?.error||'Repository discovery failed.');
+      catalog=data.repositories||[];
+      repoSelect.replaceChildren();
+      for(const item of catalog){const option=document.createElement('option');option.value=item.repo;option.textContent=item.repo+(item.private?' · private':'');repoSelect.append(option);}
+      repoSelect.hidden=!catalog.length;repoAdd.hidden=!catalog.length;
+      catalogStatus.textContent=catalog.length+' repositories available'+(data.truncated?' (first 1,000 checked)':'')+'. Select a repository to prefill a disabled deployment rule.';
+    }catch(e){catalogStatus.textContent=String(e.message||e);}
+    finally{browse.disabled=false;}
+  });
+  repoAdd.addEventListener('click',async()=>{
+    if(invalid||rules.length>=20)return;
+    const item=catalog.find(r=>r.repo===repoSelect.value);if(!item)return;
+    repoAdd.disabled=true;catalogStatus.textContent='Looking for matching Compose services…';
+    const name=item.repo.split('/').pop();
+    const rule=preset(['notenmanager','compass','atlas'].includes(name)?name:'custom');
+    rule.repo=item.repo;rule.branch=item.branch;rule.enabled='false';rule.mode='auto';
+    // The local container is authoritative for the target, not a guessed preset.
+    rule.project='';rule.service='';rule.directory='';
+    try{
+      const targets=await localTargets(item.repo);
+      if(targets.length===1)applyTarget(rule,targets[0]);
+      const monitored=form.elements.GH_REPOS;
+      const repos=monitored.value.trim().split(/\s+/).filter(Boolean);
+      let added=false;
+      if(!repos.some(r=>r.toLowerCase()===item.repo)){
+        if(window.confirm('Also add '+item.repo+' to the monitored GitHub repositories when you click Apply?')){
+          monitored.value=[...repos,item.repo].join(' ');added=true;
+        }
+      }
+      rules.push(rule);save();render();list.lastElementChild.open=true;
+      catalogStatus.textContent=(targets.length===1?'Repository and Compose target filled.':targets.length>1?'Several services match; use Detect Compose target to choose one.':'No matching running service; enter the Compose target manually.')+
+        ' Review workflow and commit-tag length; deployment stays disabled until you enable it.'+(added?' Repository monitoring will be added on Apply.':'');
+    }catch(e){catalogStatus.textContent=String(e.message||e);}
+    finally{repoAdd.disabled=false;}
+  });
   form.addEventListener('submit',event=>{
     if(invalid||rules.some(r=>r.enabled==='true'&&fields.some(([k])=>!r[k]&&!(k==='step'&&r.mode==='auto')))||
+       rules.some(r=>r.enabled==='true'&&(!r.directory.startsWith('/mnt/')||!form.elements.GH_REPOS.value.trim().split(/\s+/).some(repo=>repo.toLowerCase()===r.repo)))||
        rules.some(r=>r.enabled==='true'&&r.mode==='manual'&&r.workflow==='auto')||
        new Set(rules.filter(r=>r.enabled==='true').map(r=>r.project+'/'+r.service)).size!==rules.filter(r=>r.enabled==='true').length||
        encode().length>32768){
-      event.preventDefault();window.crfSettingsSelectDeployments?.();error.textContent='Automatic deployment: check required fields, duplicate targets and configuration size.';return;
+      event.preventDefault();window.crfSettingsSelectDeployments?.();error.textContent='Automatic deployment: check required fields, monitored repository, absolute /mnt/ stack directory, duplicate targets and configuration size.';return;
     }
     save();
   });

@@ -757,17 +757,18 @@ _(Main Dashboard tile)_:
 :end
 
 &nbsp;
-: <button class="crf-control crf-control-primary" type="submit" name="Apply" value="_(Apply)_">_(Apply)_</button>
-  <input type="button" value="_(Reset to defaults)_" onclick="crfResetDefaults()" style="width:auto">
+: <button class="crf-control crfs-reset" type="button" onclick="crfResetDefaults()">_(Reset to defaults)_</button>
+  <button class="crf-control crf-control-primary crfs-apply" type="submit" name="Apply" value="_(Apply)_">_(Apply)_</button>
 
 </form>
 
 
 <script>
 const CRF_DEFAULTS = <?=crf_json($defaults)?>;
-// Reset the visible form fields to their built-in defaults. Client-side only —
-// nothing is written to flash until the user clicks Apply.
+// Reset all main-form fields, including sections not currently visible.
+// Nothing is written to flash until the user clicks Apply.
 function crfResetDefaults(){
+  if(!window.confirm('Reset all runner settings to defaults?\n\nThis replaces repository targets, runner settings, storage paths and automatic deployment rules in ALL sections, including unsaved edits. Your saved configuration will remain unchanged until you click Apply.\n\nContinue with reset?')) return;
   for (const k in CRF_DEFAULTS){ const el=document.getElementsByName(k)[0]; if(el) el.value=CRF_DEFAULTS[k]; }
   window.crfResetDeploymentEditor?.();
   crfProviderChange(); crfImgSrc();
@@ -991,6 +992,10 @@ if (window.jQuery) jQuery(function($){ if ($.fn.fileTreeAttach) $("#CACHE_ROOT")
   .crfs-card dd input[type=text],.crfs-card dd input[type=url],.crfs-card dd input[type=number],.crfs-card dd select{width:100%!important;max-width:none!important;font-size:13px;padding:5px 8px;margin:0;box-sizing:border-box}
   .crfs-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:10px 12px;background:var(--crf-raised);border:1px solid var(--crf-edge);border-radius:var(--crf-radius)}
   .crfs-actions input{width:auto!important;margin:0!important}
+  #displaybox.crf-shell button.crfs-reset{border:1px solid transparent;background:transparent;color:var(--alt-text-color);padding:7px 10px;box-shadow:none;font-weight:400}
+  #displaybox.crf-shell button.crfs-reset:hover:not(:disabled){background:var(--crf-surface);border-color:var(--crf-edge);color:var(--text-color)}
+  #displaybox.crf-shell button.crfs-apply{min-width:110px;padding:8px 18px;font-weight:700;background:var(--crf-ok);border-color:var(--crf-ok);color:#101419;box-shadow:none}
+  #displaybox.crf-shell button.crfs-apply:hover:not(:disabled){background:color-mix(in srgb,var(--crf-ok) 85%,white);border-color:transparent;color:#101419}
   .crfs-tokband{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid var(--crf-edge);border-radius:var(--crf-radius);background:var(--crf-surface);padding:14px 16px;margin:6px 0 12px}
   .crfs-tokband-missing{border-color:var(--crf-err);background:color-mix(in srgb,var(--crf-err) 8%,var(--background-color))}
   .crfs-tok-status{display:flex;align-items:center;gap:12px;min-width:0;overflow-wrap:anywhere}

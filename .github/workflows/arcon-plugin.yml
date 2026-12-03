@@ -45,6 +45,7 @@ jobs:
           bash -n src/usr/local/emhttp/plugins/ci-runner-farm/include/host-buildkit.sh
           bash -n src/usr/local/emhttp/plugins/ci-runner-farm/include/github-deploy.sh
           node tests/fleet-jit-ui.cjs
+          node tests/settings-reset.cjs
           node tests/arcon-header.cjs
           node tests/arcon-dashboard.cjs
           bash tests/config-parity.sh

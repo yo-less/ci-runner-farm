@@ -178,3 +178,13 @@ main().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
+
+// Keep operational runner information first; deployment and cache maintenance
+// are secondary panels in the main column, not in the activity sidebar.
+{
+  const markup=source.slice(0,source.indexOf('<style>'));
+  const order=['id="crf-jit-execution"','id="crf-static-bays"','id="crf-runstats"','id="crf-deployment"','id="crf-host-buildkit"','<aside class="crf-fleet-activity"'];
+  const offsets=order.map(id=>markup.indexOf(id));
+  assert.ok(offsets.every((n,i)=>n>=0&&(i===0||n>offsets[i-1])), 'Fleet panels must follow runner slots and precede the activity sidebar');
+  for(const id of ['id="crf-deployment"','id="crf-host-buildkit"']) assert.equal(markup.split(id).length,2);
+}

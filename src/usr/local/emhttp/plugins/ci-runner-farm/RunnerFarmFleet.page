@@ -31,9 +31,6 @@ Tag="server"
 </div>
 <div id="crf-jit" class="crf-banner crf-jit-status" style="display:none" role="status"></div>
 <div id="crf-migrate" class="crf-banner crf-banner-info" style="display:none"></div>
-<div id="crf-host-buildkit" class="crf-banner crf-banner-info" style="display:none"></div>
-<section id="crf-deployment" class="crf-deployment" style="display:none" aria-label="Automatic deployment" aria-live="polite"></section>
-
 <div class="crf-stats" id="crf-stats" style="display:none">
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Runners up</span><span class="crf-stat-value" id="crf-s-up">&ndash;</span></div></uui-card-wrapper>
   <uui-card-wrapper class="crf-stat"><div class="crf-stat-inner"><span class="crf-stat-label">Busy</span><span class="crf-stat-value crf-c-busy" id="crf-s-busy">&ndash;</span></div></uui-card-wrapper>
@@ -74,6 +71,9 @@ Tag="server"
   <div class="crf-rec-head"><span>Job-weight recommendations</span><span class="crf-muted">live advisory</span></div>
   <div id="crf-rec-body" class="crf-muted">Collecting live job context...</div>
 </div>
+
+<section id="crf-deployment" class="crf-deployment" style="display:none" aria-label="Automatic deployment" aria-live="polite"></section>
+<div id="crf-host-buildkit" class="crf-banner crf-banner-info" style="display:none"></div>
 </div>
 
 <aside class="crf-fleet-activity" id="crf-fleet-activity" style="display:none" aria-label="Fleet activity">

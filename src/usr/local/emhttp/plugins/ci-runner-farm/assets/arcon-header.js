@@ -119,6 +119,14 @@
     link.appendChild(image);
     link.addEventListener('click', () => globalThis.initab?.(destination));
     menu.appendChild(link);
+    const indicators = document.createElement('a');
+    indicators.className = 'arcon-runner-indicators';
+    indicators.href = '/RunnerFarm';
+    indicators.setAttribute('aria-hidden', 'true');
+    indicators.tabIndex = -1;
+    indicators.addEventListener('click', () => globalThis.initab?.('/RunnerFarm'));
+    menu.appendChild(indicators);
+    let active = 0, lastSample = 0, rendered = '';
     artworkTargets.set(link, left);
     installed.add(link);
 
@@ -133,15 +141,49 @@
         && Math.abs(leftRect.top-rightRect.top) <= 2 && nav.width > nav.height * 3;
       const height = Math.min(24, Math.max(16, nav.height - 12));
       const width = Math.min(120, height * 5);
-      const visible = desktop && items.length > 0 && nav.height > 0 &&
-        header.getBoundingClientRect().bottom <= 1 && nav.top <= 1 &&
-        left.scrollWidth <= left.clientWidth + 1 && gap >= width + 24;
+      const usable = desktop && items.length > 0 && nav.height > 0 &&
+        left.scrollWidth <= left.clientWidth + 1;
+      const center = (end + rightRect.left) / 2 - nav.left;
+      const top = leftRect.top + leftRect.height / 2 - nav.top;
+      const circle = Math.min(21, height);
+      const fullWidth = active * circle + Math.max(0, active - 1) * 5;
+      const showRunners = usable && active > 0 && gap >= circle + 24;
+      const compact = showRunners && fullWidth + 24 > gap;
+      const runnerWidth = compact ? Math.max(circle, String(active).length * 9 + 8) : fullWidth;
+      const runnersVisible = showRunners && gap >= runnerWidth + 24;
+      const separation = 14;
+      const visible = usable && header.getBoundingClientRect().bottom <= 1 && nav.top <= 1 &&
+        gap >= width + 24 + (runnersVisible ? runnerWidth + separation : 0);
+      indicators.dataset.visible = String(runnersVisible);
+      indicators.setAttribute('aria-hidden', String(!runnersVisible));
+      indicators.tabIndex = runnersVisible ? 0 : -1;
+      if (runnersVisible) {
+        const label = active + ' active runner' + (active === 1 ? '' : 's') + ' · Open runner fleet';
+        indicators.title = label;
+        indicators.setAttribute('aria-label', label);
+        const key = active + ':' + compact;
+        if (rendered !== key) {
+          const circles = Array.from({length: compact ? 1 : active}, (_, index) => {
+            const node = document.createElement('span');
+            node.className = 'arcon-runner-circle';
+            node.textContent = String(compact ? active : index + 1);
+            node.setAttribute('aria-hidden', 'true');
+            return node;
+          });
+          indicators.replaceChildren(...circles);
+          rendered = key;
+        }
+        indicators.style.left = (center + (visible ? (width + separation) / 2 : 0)) + 'px';
+        indicators.style.top = top + 'px';
+        indicators.style.setProperty('--arcon-runner-size', circle + 'px');
+        indicators.style.width = runnerWidth + 'px';
+      }
       link.dataset.visible = String(visible);
       link.setAttribute('aria-hidden', String(!visible));
       link.tabIndex = visible ? 0 : -1;
       if (!visible) return;
-      link.style.left = ((end + rightRect.left) / 2 - nav.left) + 'px';
-      link.style.top = (leftRect.top + leftRect.height / 2 - nav.top) + 'px';
+      link.style.left = (center - (runnersVisible ? (runnerWidth + separation) / 2 : 0)) + 'px';
+      link.style.top = top + 'px';
       link.style.width = width + 'px';
       link.style.height = height + 'px';
       const desired = artwork(left);
@@ -161,6 +203,28 @@
     const changes = new MutationObserver(schedule);
     changes.observe(left, {childList:true, subtree:true, attributes:true});
     changes.observe(right, {childList:true, subtree:true, attributes:true});
+    if (typeof EventSource !== 'undefined') {
+      // Subscribe to the existing shared aggregate publisher, never poll
+      // GitHub or the full Fleet endpoint from a navbar.
+      const stream = new EventSource('/sub/ci_runner_farm');
+      const clear = () => { active = 0; lastSample = 0; schedule(); };
+      stream.onmessage = event => {
+        let data;
+        try { data = JSON.parse(event.data); } catch { clear(); return; }
+        const now = Date.now() / 1000;
+        const sample = data?.sampled_at;
+        const count = data?.navbar_active;
+        if (data?.ok === false || !Number.isSafeInteger(sample) || sample > now + 5 ||
+            now - sample > 24 || !Number.isSafeInteger(count) || count < 0 || count > 1000) {
+          clear(); return;
+        }
+        active = count; lastSample = sample; schedule();
+      };
+      stream.onerror = clear;
+      setInterval(() => {
+        if (lastSample && Date.now() / 1000 - lastSample > 24) clear();
+      }, 4000);
+    }
     update();
   };
 

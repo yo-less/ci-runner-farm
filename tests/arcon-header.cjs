@@ -91,7 +91,8 @@ console.log('Arcon header swaps sharp vector logos on light, dark and changed ba
  // Compact logo: mock actual desktop WebGUI geometry, without a browser.
  {
    let bottom=90, rightStart=1000, position='sticky', navWidth=1200;
-   let compact, scroll, resize;
+   let compact, indicators, scroll, resize, stream, timer;
+   let time=Date.now();
    const rect=(left,right,top=0,height=40)=>({left,right,top,height,width:right-left});
    const left={background:'rgb(20, 23, 30)',scrollWidth:1000,clientWidth:1000,
      getBoundingClientRect:()=>rect(0,rightStart,Math.max(0,bottom)),
@@ -99,17 +100,19 @@ console.log('Arcon header swaps sharp vector logos on light, dark and changed ba
    const right={getBoundingClientRect:()=>rect(rightStart,navWidth,Math.max(0,bottom))};
    const menu={getBoundingClientRect:()=>rect(0,navWidth,Math.max(0,bottom)),
      querySelector:s=>s.includes('not(')?left:right,
-     appendChild:node=>{compact=node;node.isConnected=true;}};
+     appendChild:node=>{if(node.className==='arcon-compact-logo')compact=node;else indicators=node;node.isConnected=true;}};
    const h={querySelector:()=>null,getBoundingClientRect:()=>({bottom})};
    const ctx={document:{getElementById:id=>id==='header'?h:id==='menu'?menu:null,
        currentScript:{dataset:{version:'test'}},addEventListener(){},
-       createElement:()=>({dataset:{},style:{},setAttribute(n,v){this[n]=v;},
-         appendChild(node){this.image=node;},querySelector(){return this.image;},addEventListener(){}})},
+       createElement:()=>({dataset:{},style:{setProperty(n,v){this[n]=v;}},setAttribute(n,v){this[n]=v;},
+         appendChild(node){this.image=node;},replaceChildren(...nodes){this.children=nodes;},querySelector(){return this.image;},addEventListener(){}})},
      window:{addEventListener(type,fn){if(type==='scroll')scroll=fn;else resize=fn;}},
      getComputedStyle:node=>node===menu?{position}:{backgroundColor:node.background||'rgb(20, 23, 30)'},
      matchMedia:()=>({matches:true,addEventListener(){}}),
      Image:class{dataset={};getAttribute(n){return this[n];}},
      MutationObserver:class{observe(){}},
+     Date:{now:()=>time},EventSource:class{constructor(url){assert.equal(url,'/sub/ci_runner_farm');stream=this;}},
+     setInterval:fn=>{timer=fn;},
      requestAnimationFrame:fn=>{ctx.raf=fn;return 1;}};
    vm.runInNewContext(source,ctx);
    assert.equal(compact.dataset.visible,'false');
@@ -129,4 +132,36 @@ console.log('Arcon header swaps sharp vector logos on light, dark and changed ba
    assert.equal(compact.dataset.visible,'true');
    bottom=50;tick(scroll);
    assert.equal(compact.dataset.visible,'false');
+   const send=(count,sample=Math.floor(time/1000))=>tick(()=>stream.onmessage({data:JSON.stringify({navbar_active:count,sampled_at:sample})}));
+   assert.equal(indicators.dataset.visible,'false');
+   send(3);
+   assert.equal(indicators.dataset.visible,'true');
+   assert.equal(indicators.style.left,'800px');
+   assert.equal(indicators.children.map(x=>x.textContent).join(','),'1,2,3');
+   assert.match(indicators['aria-label'],/3 active runners/);
+   assert.equal(indicators.href,'/RunnerFarm');
+   bottom=0;tick(scroll);
+   assert.equal(compact.dataset.visible,'true');
+   assert.equal(compact.style.left,'756.5px');
+   assert.equal(indicators.style.left,'867px');
+   rightStart=660;tick(resize);
+   assert.equal(compact.dataset.visible,'false');
+   assert.equal(indicators.dataset.visible,'true');
+   assert.equal(indicators.children.map(x=>x.textContent).join(','),'3');
+   rightStart=620;tick(resize);
+   assert.equal(indicators.dataset.visible,'false');
+   rightStart=1000;tick(resize);
+   send(0);
+   assert.equal(indicators.dataset.visible,'false');
+   assert.equal(compact.style.left,'800px');
+   send(4);
+   assert.equal(indicators.children.map(x=>x.textContent).join(','),'1,2,3,4');
+   tick(()=>stream.onerror());
+   assert.equal(indicators.dataset.visible,'false');
+   send(2,Math.floor(time/1000)-30);
+   assert.equal(indicators.dataset.visible,'false');
+   send(2);time+=30000;tick(timer);
+   assert.equal(indicators.dataset.visible,'false');
+   send(null);
+   assert.equal(indicators.dataset.visible,'false');
  }

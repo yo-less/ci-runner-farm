@@ -5050,10 +5050,22 @@ cmd_status_json() {
 # background refresh as status-json so busy/idle stay fresh when only the tile is open.
 cmd_dashboard_json() {
   if [ "$GITHUB_ALLOCATION" = jit ]; then
-    jit_status_json | jq -c --argjson capacity "$RUNNER_COUNT" '{
+    local sample ttl
+    sample="$(date +%s)"
+    ttl=90
+    if [[ "$JIT_POLL_INTERVAL" =~ ^[1-9][0-9]{1,2}$ ]] && [ "$JIT_POLL_INTERVAL" -le 600 ]; then
+      ttl=$((JIT_POLL_INTERVAL*2+30))
+    fi
+    jit_status_json | jq -c --argjson capacity "$RUNNER_COUNT" --argjson sample "$sample" --argjson ttl "$ttl" '{
       mode: "jit", state, capacity: $capacity,
       allocated: (if .state == "stopped" then 0 else .active // 0 end),
-      queued: (if .state == "started" and (.queued // -1) >= 0 then .queued else null end)
+      queued: (if .state == "started" and (.queued // -1) >= 0 then .queued else null end),
+      sampled_at: $sample,
+      navbar_active: (if .state=="stopped" then 0
+        elif (.state=="started" or .state=="draining") and .severity!="error" and
+             (.active|type)=="number" and (.updated|type)=="number" and
+             .updated <= $sample and ($sample-.updated) <= $ttl then .active
+        else null end)
     }'
     return
   fi
@@ -5074,7 +5086,10 @@ cmd_dashboard_json() {
     ph="$(grep -m1 -- "^${c} " <<< "$usage" | awk '{print $4}')"
     case "$ph" in busy) busy=$((busy+1)) ;; idle) idle=$((idle+1)) ;; esac
   done
-  printf '{"count":%s,"up":%s,"busy":%s,"idle":%s}\n' "$(printf '%s\n' "$names" | grep -c .)" "$up" "$busy" "$idle"
+  local nav_active=null
+  [ "$uage" -ge 0 ] && [ "$uage" -le 24 ] && nav_active="$busy"
+  [ "$up" -ne 0 ] || nav_active=0
+  printf '{"count":%s,"up":%s,"busy":%s,"idle":%s,"sampled_at":%s,"navbar_active":%s}\n' "$(printf '%s\n' "$names" | grep -c .)" "$up" "$busy" "$idle" "$nowu" "$nav_active"
 }
 
 cmd_logs() {

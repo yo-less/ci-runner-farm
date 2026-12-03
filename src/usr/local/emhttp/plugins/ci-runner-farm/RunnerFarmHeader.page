@@ -1,6 +1,7 @@
 Menu="Buttons:0"
 Title="Arcon header branding"
 Link="crf-header-hook"
+Nchan="ci_runner_farm"
 ---
 <style>
   .crf-header-hook{display:none!important}
@@ -12,7 +13,21 @@ Link="crf-header-hook"
   #menu > .arcon-compact-logo[data-visible="true"] {opacity:1;visibility:visible;pointer-events:auto}
   #menu > .arcon-compact-logo img {width:100%;height:100%;object-fit:contain;display:block}
   #menu > .arcon-compact-logo:focus-visible {outline:2px solid var(--arcon-focus,var(--header-text-color));outline-offset:3px}
-  @media(max-width:767px){#menu > .arcon-compact-logo{display:none!important}}
+  #menu > .arcon-runner-indicators {
+    position:absolute;display:flex;align-items:center;justify-content:center;gap:5px;
+    transform:translate(-50%,-50%);z-index:1;visibility:hidden;opacity:0;
+    pointer-events:none;text-decoration:none;padding:0;margin:0;
+  }
+  #menu > .arcon-runner-indicators[data-visible="true"] {visibility:visible;opacity:1;pointer-events:auto}
+  #menu > .arcon-runner-indicators .arcon-runner-circle {
+    display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
+    height:var(--arcon-runner-size,21px);min-width:var(--arcon-runner-size,21px);
+    padding:0 3px;border-radius:999px;background:var(--arcon-healthy,#59d9ee);
+    color:var(--background-color-1,var(--background-color,#101419));
+    font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;
+  }
+  #menu > .arcon-runner-indicators:focus-visible {outline:2px solid var(--arcon-focus,var(--header-text-color));outline-offset:3px}
+  @media(max-width:767px){#menu > :is(.arcon-compact-logo,.arcon-runner-indicators){display:none!important}}
   @media(prefers-reduced-motion:reduce){#menu > .arcon-compact-logo{transition:none}}
   @keyframes crf-stock-logo-fallback { from { visibility:hidden } to { visibility:visible } }
   #header a:is([href="https://unraid.net"],[href="https://unraid.net/"],[href="https://www.unraid.net/"]) :is(img,svg):not([data-arcon-header-logo]) {

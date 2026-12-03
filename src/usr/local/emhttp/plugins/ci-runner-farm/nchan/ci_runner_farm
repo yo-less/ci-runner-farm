@@ -2,10 +2,9 @@
 # nchan publisher for the CI Runner Farm dashboard widget.
 #
 # monitor_nchan discovers and runs this (it manages every
-# /usr/local/emhttp/*/nchan/* process) ONLY while the Main → Dashboard has a
-# live subscriber, and pauses it otherwise. That idle-gating matters here: each
+# /usr/local/emhttp/*/nchan/* process) while the WebGUI is in use, and pauses it when the GUI goes idle. That idle-gating matters here: each
 # status-json makes docker calls, so we compute it ONCE per interval and push to
-# every dashboard viewer over nginx's pub socket, instead of each browser
+# every dashboard or navbar viewer over nginx's pub socket, instead of each browser
 # polling the expensive endpoint. buffer_length=1 means a freshly-opened
 # dashboard gets the last status immediately.
 

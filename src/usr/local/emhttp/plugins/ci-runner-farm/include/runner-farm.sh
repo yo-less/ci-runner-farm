@@ -2330,21 +2330,35 @@ deregister_runner_api() {
 # for repo scope; org scope should use a runner group restricted to private repos.
 # Result is cached with a TTL (SECURITY_TTL) so the UI's 5s status poll doesn't
 # hit the GitHub API on every refresh.
-security_cache_get() {
-  [ -f "$SECURITY_CACHE" ] || return 1
-  local age first
-  age=$(( $(date +%s) - $(stat -c %Y "$SECURITY_CACHE" 2>/dev/null || echo 0) ))
-  [ "$age" -ge 0 ] && [ "$age" -lt "$SECURITY_TTL" ] || return 1
-  first="$(head -1 "$SECURITY_CACHE" 2>/dev/null)"
-  case "$first" in
-    github|gitlab) [ "$first" = "$CI_PROVIDER" ] || return 1; tail -n +2 "$SECURITY_CACHE" ;;
-    *) [ "$CI_PROVIDER" = github ] || return 1; cat "$SECURITY_CACHE" ;; # pre-provider cache
-  esac
+# Both cache layers use the same policy fingerprint. An old background
+# refresh cannot publish a warning for a new repository/privilege configuration.
+security_cache_key() {
+  printf '%s\0' 'security-v2' "$CI_PROVIDER" "$GH_SCOPE" "$GH_OWNER" "$GH_REPOS" \
+    "$DIND" "$SHARE_DOCKER_SOCK" "$GITHUB_ALLOCATION" "$GITLAB_URL" "$GITLAB_PROJECTS" "$RUNNER_GROUP" |
+    sha256sum | cut -d' ' -f1
 }
 
-security_cache_put() {
-  { printf '%s\n' "$CI_PROVIDER"; printf '%s' "$1"; } > "$SECURITY_CACHE" 2>/dev/null || true
+security_cache_read() {
+  local file="$1" age first key
+  [ -f "$file" ] || return 1
+  age=$(( $(date +%s) - $(stat -c %Y "$file" 2>/dev/null || echo 0) ))
+  [ "$age" -ge 0 ] && [ "$age" -lt "$SECURITY_TTL" ] || return 1
+  key="$(security_cache_key)" || return 1
+  [[ "$key" =~ ^[a-f0-9]{64}$ ]] || return 1
+  { IFS= read -r first && [ "$first" = "$key" ] && cat; } < "$file"
 }
+
+security_cache_write() {
+  local file="$1" value="$2" tmp key
+  key="$(security_cache_key)" || return 1
+  [[ "$key" =~ ^[a-f0-9]{64}$ ]] || return 1
+  tmp="$(mktemp "$RUNDIR/.security.XXXXXX")" || return 1
+  { printf '%s\n' "$key"; printf '%s' "$value"; } > "$tmp" &&
+    mv -f -- "$tmp" "$file" || { rm -f -- "$tmp"; return 1; }
+}
+
+security_cache_get() { security_cache_read "$SECURITY_CACHE"; }
+security_cache_put() { security_cache_write "$SECURITY_CACHE" "$1" 2>/dev/null || true; }
 
 public_repo_problem() {
   provider_public_problem
@@ -4830,7 +4844,9 @@ cmd_usage_refresh() {
   # Write the public-repo security verdict to a cache the poll reads (empty when
   # there's nothing to warn about, which also clears a stale warning after the config
   # is fixed) — so cmd_status_json never runs the per-repo curls on its own hot path.
-  public_repo_problem > "$RUNDIR/sec.cache" 2>/dev/null
+  local verdict
+  verdict="$(public_repo_problem 2>/dev/null)" &&
+    security_cache_write "$RUNDIR/sec.cache" "$verdict" 2>/dev/null || true
   local names previous_usage current_usage usage_now
   names="$(managed_names)"
   [ -n "$names" ] || { : > "$RUNDIR/usage.cache"; return 0; }
@@ -5018,7 +5034,7 @@ cmd_status_json() {
   # Read the security verdict from cache (written by cmd_usage_refresh) — never call
   # public_repo_problem inline here: on a cold/expired cache that would run the
   # per-repo GitHub curls on the poll's own response path and stall it.
-  local sec; sec="$(cat "$RUNDIR/sec.cache" 2>/dev/null | json_escape)"
+  local sec; sec="$(security_cache_read "$RUNDIR/sec.cache" 2>/dev/null | json_escape)"
   local configured="$RUNNER_COUNT" pools='[]' rec pool pfirst=1 pcount labels pimage pjson='['
   if pool_mode_enabled && pool_config_validate "$RUNNER_MODE" "$RUNNER_POOLS" "$GH_SCOPE" "$CI_PROVIDER"; then
     configured=0

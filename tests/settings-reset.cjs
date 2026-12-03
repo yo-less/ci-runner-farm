@@ -44,3 +44,26 @@ console.log('Deployment editor syntax and discovery controls checked');
 assert.match(editor,/action:'deployment-catalog'/);
 assert.match(editor,/action:'deployment-targets'/);
 assert.match(editor,/rule.enabled='false'/);
+
+// Execute the monitoring decisions in isolation, including case-insensitive
+// repository matching and preservation of other rules.
+{
+  const helpers=editor.slice(editor.indexOf('const monitoredRepos='),editor.indexOf('function applyTarget('));
+  const ctx=vm.createContext({form:{elements:{GH_REPOS:{value:'yo-less/Compass yo-less/verso'},GITHUB_ALLOCATION:{value:'jit'},DIND:{value:'true'},SHARE_DOCKER_SOCK:{value:'false'}}},rules:[{repo:'yo-less/verso'},{repo:'yo-less/compass'}]});
+  vm.runInContext(helpers+'\nthis.check=canMonitor;this.add=addMonitoring;this.remove=removeRuleAt;this.restrict=restricted;',ctx);
+  assert.equal(ctx.check({private:false},ctx.restrict()),false);
+  assert.equal(ctx.check(null,ctx.restrict()),false);
+  assert.equal(ctx.check({private:true},ctx.restrict()),true);
+  ctx.add('yo-less/compass');
+  assert.equal(ctx.form.elements.GH_REPOS.value,'yo-less/Compass yo-less/verso');
+  ctx.remove(0,()=>false);
+  assert.equal(ctx.form.elements.GH_REPOS.value,'yo-less/Compass yo-less/verso');
+  ctx.rules.push({repo:'yo-less/verso'},{repo:'yo-less/verso'});
+  ctx.remove(1,()=>{throw Error('must not ask while another rule exists');});
+  ctx.remove(1,()=>true);
+  assert.equal(ctx.form.elements.GH_REPOS.value,'yo-less/Compass');
+  assert.equal(ctx.rules.length,1);
+}
+assert.match(source,/type="checkbox" id="crfs-deploy-monitor"/);
+assert.match(editor,/wantsMonitoring&&canMonitor/);
+console.log('Deployment monitoring is explicit; public repositories and shared deployment rules are protected');

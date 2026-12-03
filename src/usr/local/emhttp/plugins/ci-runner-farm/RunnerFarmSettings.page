@@ -479,6 +479,7 @@ _(Run jobs as root)_:
   <div class="crfs-deploy-add" style="margin-top:12px">
     <button type="button" class="crf-control" id="crfs-deploy-browse">Browse GitHub repositories</button>
     <select id="crfs-deploy-repository" aria-label="GitHub repository" hidden></select>
+    <label id="crfs-deploy-monitor-label" hidden><input type="checkbox" id="crfs-deploy-monitor"> Also monitor for CI builds</label>
     <button type="button" class="crf-control" id="crfs-deploy-repository-add" hidden>Add selected repository</button>
   </div>
   <p id="crfs-deploy-catalog-status" role="status" class="crf-muted"></p>
@@ -1189,6 +1190,25 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
   const encode=()=>btoa(Array.from(new TextEncoder().encode(JSON.stringify(rules)),b=>String.fromCharCode(b)).join(''));
   const save=()=>{if(!invalid)hidden.value=encode();};
   const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow (filename or auto)'],['step','Publication step (manual mode)'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
+  // Monitoring changes are staged in the same form as deployment changes.
+  const monitoredRepos=()=>form.elements.GH_REPOS.value.trim().split(/\s+/).filter(Boolean);
+  const isMonitored=repo=>monitoredRepos().some(r=>r.toLowerCase()===repo.toLowerCase());
+  const restricted=()=>form.elements.GITHUB_ALLOCATION.value==='jit'||form.elements.DIND.value==='true'||form.elements.SHARE_DOCKER_SOCK.value==='true';
+  const canMonitor=(item,restrictedMode)=>!!item&&(item.private===true||(!restrictedMode&&item.private===false));
+  const addMonitoring=repo=>{
+    if(!isMonitored(repo))form.elements.GH_REPOS.value=[...monitoredRepos(),repo].join(' ');
+  };
+  function removeRuleAt(index,confirmRemove){
+    const repo=rules[index].repo.trim().toLowerCase();
+    // Never remove monitoring if any other rule refers to the same repository,
+    // including a disabled rule the operator might intend to enable later.
+    if(repo&&isMonitored(repo)&&!rules.some((r,i)=>i!==index&&r.repo.trim().toLowerCase()===repo)){
+      if(confirmRemove('Also remove '+repo+' from monitored GitHub repositories?\n\nThis stops new runner allocations for the repository after Apply. Choose Cancel to keep CI builds enabled while removing only this deployment.')){
+        form.elements.GH_REPOS.value=monitoredRepos().filter(r=>r.toLowerCase()!==repo).join(' ');
+      }
+    }
+    rules.splice(index,1);
+  }
   function applyTarget(rule,target){
     for(const key of ['project','service','directory','tag'])rule[key]=target[key];
   }
@@ -1255,6 +1275,30 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
         finally{discover.disabled=false;}
       });
       row.append(discover,discovery);
+      const monitor=document.createElement('button');monitor.type='button';monitor.className='crf-control';monitor.textContent='Add to monitored CI repositories';
+      const monitorStatus=document.createElement('p');monitorStatus.className='crf-muted';monitorStatus.setAttribute('role','status');
+      const syncMonitoring=()=>{
+        monitor.hidden=!rule.repo||isMonitored(rule.repo);
+        monitorStatus.textContent=isMonitored(rule.repo)?'CI monitoring enabled in the current form.':'CI monitoring is separate from deployment; required before enabling automatic deployment.';
+      };
+      controls.repo.addEventListener('input',syncMonitoring);
+      monitor.addEventListener('click',async()=>{
+        const repo=rule.repo.trim().toLowerCase();
+        if(!repo||isMonitored(repo))return;
+        monitor.disabled=true;monitorStatus.textContent='Verifying repository visibility…';
+        try{
+          const data=await crfPost({action:'deployment-catalog'});
+          if(!data?.ok)throw Error(data?.error||'Repository verification failed.');
+          if(!rules.includes(rule)||rule.repo.trim().toLowerCase()!==repo)return;
+          const item=(data.repositories||[]).find(x=>x.repo===repo);
+          if(!canMonitor(item,restricted()))throw Error('Repository is public or its visibility could not be verified. Not added to the runner fleet.');
+          if(window.confirm('Add '+repo+' to monitored CI repositories on Apply?')){
+            addMonitoring(repo);syncMonitoring();
+          }else syncMonitoring();
+        }catch(e){monitorStatus.textContent=String(e.message||e);}
+        finally{monitor.disabled=false;}
+      });
+      syncMonitoring();row.append(monitor,monitorStatus);
       const local=document.createElement('div');local.className='crfs-deploy-local';
       const scan=document.createElement('button');scan.type='button';scan.className='crf-control';scan.textContent='Detect Compose target';
       const targetSelect=document.createElement('select');targetSelect.hidden=true;targetSelect.setAttribute('aria-label','Running Compose service');
@@ -1284,7 +1328,7 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
       use.addEventListener('click',()=>{const target=found[Number(targetSelect.value)];if(target)choose(target);});
       local.append(scan,targetSelect,use,localStatus);row.append(local);
       const remove=document.createElement('button');remove.type='button';remove.className='crf-control';remove.textContent='Remove target';
-      remove.addEventListener('click',()=>{rules.splice(index,1);save();render();});row.append(remove);
+      remove.addEventListener('click',()=>{removeRuleAt(index,message=>window.confirm(message));save();render();});row.append(remove);
       list.append(row);
     }
   }
@@ -1293,7 +1337,21 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     rules.push(preset(document.getElementById('crfs-deploy-preset').value));save();render();list.lastElementChild.open=true;
   });
   const browse=document.getElementById('crfs-deploy-browse'), repoSelect=document.getElementById('crfs-deploy-repository'), repoAdd=document.getElementById('crfs-deploy-repository-add'), catalogStatus=document.getElementById('crfs-deploy-catalog-status');
+  const monitorChoice=document.getElementById('crfs-deploy-monitor'),monitorLabel=document.getElementById('crfs-deploy-monitor-label');
   let catalog=[];
+  const selectedRepo=()=>catalog.find(r=>r.repo===repoSelect.value);
+  const syncCatalogChoice=()=>{
+    const item=selectedRepo();
+    monitorChoice.checked=false;
+    monitorChoice.disabled=!canMonitor(item,restricted())||isMonitored(item?.repo||'');
+    if(item&&item.private!==true&&restricted()){
+      catalogStatus.textContent='Public repository: not eligible for this privileged/JIT fleet. You may create a disabled deployment draft, but CI monitoring will not be added.';
+    }else if(item){
+      catalogStatus.textContent=isMonitored(item.repo)?'Already monitored for CI builds.':'CI monitoring is optional. Select the checkbox to add it explicitly.';
+    }
+  };
+  repoSelect.addEventListener('change',syncCatalogChoice);
+  for(const name of ['DIND','SHARE_DOCKER_SOCK','GITHUB_ALLOCATION'])form.elements[name].addEventListener('change',syncCatalogChoice);
   browse.addEventListener('click',async()=>{
     browse.disabled=true;catalogStatus.textContent='Reading repositories for the saved GitHub owner…';
     try{
@@ -1301,15 +1359,18 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
       if(!data?.ok)throw Error(data?.error||'Repository discovery failed.');
       catalog=data.repositories||[];
       repoSelect.replaceChildren();
-      for(const item of catalog){const option=document.createElement('option');option.value=item.repo;option.textContent=item.repo+(item.private?' · private':'');repoSelect.append(option);}
-      repoSelect.hidden=!catalog.length;repoAdd.hidden=!catalog.length;
-      catalogStatus.textContent=catalog.length+' repositories available'+(data.truncated?' (first 1,000 checked)':'')+'. Select a repository to prefill a disabled deployment rule.';
+      for(const item of catalog){const option=document.createElement('option');option.value=item.repo;option.textContent=item.repo+(item.private?' · private':' · PUBLIC'+(restricted()?' — CI monitoring blocked':''));repoSelect.append(option);}
+      repoSelect.hidden=!catalog.length;repoAdd.hidden=!catalog.length;monitorLabel.hidden=!catalog.length;
+      syncCatalogChoice();
+      if(!catalog.length)catalogStatus.textContent='No accessible repositories found.';
+      else if(data.truncated)catalogStatus.textContent+=' (Catalog limited to first 1,000 repositories.)';
     }catch(e){catalogStatus.textContent=String(e.message||e);}
     finally{browse.disabled=false;}
   });
   repoAdd.addEventListener('click',async()=>{
     if(invalid||rules.length>=20)return;
-    const item=catalog.find(r=>r.repo===repoSelect.value);if(!item)return;
+    const item=selectedRepo();if(!item)return;
+    const wantsMonitoring=monitorChoice.checked;
     repoAdd.disabled=true;catalogStatus.textContent='Looking for matching Compose services…';
     const name=item.repo.split('/').pop();
     const rule=preset(['notenmanager','compass','atlas'].includes(name)?name:'custom');
@@ -1319,14 +1380,11 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     try{
       const targets=await localTargets(item.repo);
       if(targets.length===1)applyTarget(rule,targets[0]);
-      const monitored=form.elements.GH_REPOS;
-      const repos=monitored.value.trim().split(/\s+/).filter(Boolean);
       let added=false;
-      if(!repos.some(r=>r.toLowerCase()===item.repo)){
-        if(window.confirm('Also add '+item.repo+' to the monitored GitHub repositories when you click Apply?')){
-          monitored.value=[...repos,item.repo].join(' ');added=true;
-        }
+      if(wantsMonitoring&&canMonitor(item,restricted())&&!isMonitored(item.repo)){
+        addMonitoring(item.repo);added=true;
       }
+      monitorChoice.checked=false;
       rules.push(rule);save();render();list.lastElementChild.open=true;
       catalogStatus.textContent=(targets.length===1?'Repository and Compose target filled.':targets.length>1?'Several services match; use Detect Compose target to choose one.':'No matching running service; enter the Compose target manually.')+
         ' Review workflow and commit-tag length; deployment stays disabled until you enable it.'+(added?' Repository monitoring will be added on Apply.':'');

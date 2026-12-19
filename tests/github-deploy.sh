@@ -40,6 +40,16 @@ gh_api_pages() {
     '{jobs:[{status:"completed",conclusion:"success",labels:["self-hosted","linux","x64","arcon"],steps:[{name:$step,status:"completed",conclusion:$conclusion}]}]}'
 }
 deploy_publish_verified 10 1
+# The new minimum runner routing labels must also be accepted by publication
+# discovery; preserve rejection when either required label is absent.
+for labels in '["self-hosted","arcon"]' '["Self-Hosted","ARCON"]' '["self-hosted","unraid","build","arcon"]' '["self-hosted","linux","x64","arcon"]'; do
+  jq -cn --argjson labels "$labels" '{jobs:[{status:"completed",conclusion:"success",labels:$labels,steps:[{name:"Publish Docker image",status:"completed",conclusion:"success"}]}]}' |
+    deploy_publication_steps | jq -e 'index("Publish Docker image")!=null' >/dev/null
+done
+for labels in '["arcon"]' '["self-hosted"]' '["ubuntu-latest"]'; do
+  jq -cn --argjson labels "$labels" '{jobs:[{status:"completed",conclusion:"success",labels:$labels,steps:[{name:"Publish Docker image",status:"completed",conclusion:"success"}]}]}' |
+    deploy_publication_steps | jq -e 'length==0' >/dev/null
+done
 if MOCK_PUBLISH=skipped deploy_publish_verified 10 1; then exit 1; fi
 deploy_head_matches "$sha"
 if deploy_head_matches 0000000000000000000000000000000000000000; then exit 1; fi

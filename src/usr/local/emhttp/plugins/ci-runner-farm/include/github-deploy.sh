@@ -96,7 +96,7 @@ deploy_publication_steps() {
   jq -cs '
     if length==0 or any(.[];(.jobs|type)!="array") then error("invalid job list")
     else [map(.jobs[])[] | select(.status=="completed" and .conclusion=="success" and
-      ((["self-hosted","linux","x64","arcon"] - ((.labels // [])|map(ascii_downcase)))|length)==0) |
+      ((["self-hosted","arcon"] - ((.labels // [])|map(ascii_downcase)))|length)==0) |
       .steps[]? | select(.status=="completed" and .conclusion=="success") | .name | strings] | unique end'
 }
 

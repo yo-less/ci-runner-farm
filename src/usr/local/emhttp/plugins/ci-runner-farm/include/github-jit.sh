@@ -21,7 +21,9 @@ jit_diagnostic() {
   previous="$(jq -r '[.severity // "info", .reason, .repository, (.active | tostring)] | join("|")' "$JIT_STATUS" 2>/dev/null)" || previous=''
   jq -n --arg reason "$message" --arg repository "$repo" --arg severity "$severity" --argjson active "$active" \
     --argjson queued "$queued" --argjson updated "$(date +%s)" --argjson workers "${JIT_WORKERS:-[]}" \
-    '{reason:$reason, severity:$severity, repository:$repository, active:$active, queued:$queued, updated:$updated, workers:$workers}' > "$tmp" &&
+    --arg owner "${JIT_DISCOVERY_OWNER:-}" --argjson discovered "${JIT_DISCOVERED:-0}" --argjson discovery_errors "${JIT_DISCOVERY_ERRORS:-0}" \
+    '{reason:$reason, severity:$severity, repository:$repository, active:$active, queued:$queued, updated:$updated, workers:$workers,
+      discovery:{enabled:($owner != ""),owner:$owner,additional_repositories:$discovered,errors:$discovery_errors}}' > "$tmp" &&
     mv -f -- "$tmp" "$JIT_STATUS" || { rm -f -- "$tmp"; return 1; }
   if [ "$previous" != "$severity|$message|$repo|$active" ]; then
     local prefix=''
@@ -69,7 +71,13 @@ jit_validate() {
     [ "$JIT_RUNNER_GROUP_ID" -ge 1 ] && command -v jq >/dev/null ||
     { err "JIT requires GitHub repository scope, single fleet, workspace tmpfs, and valid limits. Disable static autoscale, automatic image updates, host socket, share mounts, pooled Podman and per-store budgets."; return 1; }
   [ "$(uname -m)" = x86_64 ] || { err "This JIT runner profile requires Linux x64."; return 1; }
-  [ -n "$GH_REPOS" ] && [ -n "$RUNNER_LABELS" ] || return 1
+  { [ -n "$GH_REPOS" ] || [ -n "${JIT_DISCOVERY_OWNER:-}" ]; } && [ -n "$RUNNER_LABELS" ] || return 1
+  if [ -n "${JIT_DISCOVERY_OWNER:-}" ]; then
+    [[ "$JIT_DISCOVERY_OWNER" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] ||
+      { err "JIT auto-discovery requires a valid GitHub personal account login."; return 1; }
+    [ -z "${GH_APP_ID:-}" ] ||
+      { err "JIT auto-discovery is restricted to personal access token authentication."; return 1; }
+  fi
   local repo
   for repo in $GH_REPOS; do
     [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ && "${repo#*/}" != . && "${repo#*/}" != .. ]] || return 1
@@ -81,6 +89,60 @@ jit_label_set() {
     '(["self-hosted","linux","x64"] + ($labels | split(",") | map(gsub("^ +| +$";"") | select(length > 0)))) | unique_by(ascii_downcase)'
 }
 
+# The authenticated owner's private repository list is separate from the
+# explicit monitoring list: never persist discovered repos to GH_REPOS or
+# enable Compose deployment rules as a side effect. A complete paginated
+# result is required. GitHub's existing ETag/rate-budget helper handles GETs.
+jit_discover_repos() {
+  local owner="${JIT_DISCOVERY_OWNER,,}" identity response page count eligible matches=''
+  [[ "$owner" =~ ^[a-z0-9][a-z0-9-]{0,38}$ ]] || return 1
+  [ -z "${GH_APP_ID:-}" ] || return 1
+  identity="$(gh_api GET "/user")" || return 1
+  jq -e --arg owner "$owner" '
+    type == "object" and ((.login // "" | ascii_downcase) == $owner)
+  ' <<< "$identity" >/dev/null || return 1
+  for page in {1..20}; do
+    response="$(gh_api GET "/user/repos?affiliation=owner&visibility=private&per_page=100&page=$page")" || return 1
+    count="$(jq -er 'if type == "array" then length else error("Invalid repository list") end' <<< "$response")" || return 1
+    [ "$count" -le 100 ] || return 1
+    eligible="$(jq -r --arg owner "$owner" '
+      .[] |
+      select(.private == true and .archived == false and .disabled == false and
+        .permissions.admin == true and (.owner.login | type) == "string" and
+        (.owner.login | ascii_downcase) == $owner and (.full_name | type) == "string") |
+      .full_name | ascii_downcase |
+      select(startswith($owner + "/") and test("^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$"))
+    ' <<< "$response")" || return 1
+    matches+="$eligible"$'\n'
+    if [ "$count" -lt 100 ]; then
+      printf '%s' "$matches" | sed '/^$/d' | sort -u
+      return 0
+    fi
+  done
+  # Do not silently schedule from a truncated enumeration.
+  return 1
+}
+
+# Re-check visibility and ownership at the point of admission, bypassing a
+# cached repository response. Explicit targets retain their existing private
+# check; discovered ones must still belong to the configured account and be
+# administerable. This prevents a transferred or made-public repo from using
+# a slot on the strength of the earlier list.
+jit_verify_repository() {
+  local repo="$1" discovered="${2:-false}" response
+  response="$(GH_API_NO_CACHE=1 gh_api GET "/repos/$repo")" || return 1
+  if [ "$discovered" = true ]; then
+    jq -e --arg repo "${repo,,}" --arg owner "${JIT_DISCOVERY_OWNER,,}" '
+      .private == true and .archived == false and .disabled == false and
+      .permissions.admin == true and
+      ((.owner.login // "" | ascii_downcase) == $owner) and
+      ((.full_name // "" | ascii_downcase) == $repo)
+    ' <<< "$response" >/dev/null
+  else
+    jq -e '.private == true' <<< "$response" >/dev/null
+  fi
+}
+
 jit_list_jobs() {
   local repo="$1" labels="$2" status runs ids id jobs recent all_runs
   # GitHub can omit active runs from a status-filtered listing. Always inspect
@@ -88,6 +150,11 @@ jit_list_jobs() {
   # Keep paginated filtered queries for older queued and in-progress runs.
   recent="$(gh_api GET "/repos/$repo/actions/runs?per_page=100")" || return 1
   [ -n "$recent" ] || return 1
+  # A repository that has never run a workflow needs no follow-up calls.
+  # Check the unfiltered total rather than an empty status-filtered listing.
+  if jq -e '.total_count == 0 and (.workflow_runs | type) == "array" and (.workflow_runs | length) == 0' <<< "$recent" >/dev/null; then
+    return 0
+  fi
   all_runs="$(jq -c '
     if (.workflow_runs | type) != "array" then error("Invalid workflow list")
     else {workflow_runs: [.workflow_runs[] |
@@ -293,10 +360,42 @@ jit_candidate() {
   # Least recently served repository wins. Queue age breaks ties. The cursor
   # is persisted before launch so a repeatedly failing repository cannot lead
   # every poll. Idle and booting runners cover demand for their own repository.
-  local repo jobs count oldest served candidates=''
+  local repo jobs count oldest served candidates='' discovered='' key
+  local -A targets=() explicit=()
   JIT_QUEUED=0
-  for repo in $(printf '%s\n' $GH_REPOS | sort -u); do
-    jobs="$(jit_list_jobs "$repo" "$1")" || return 1
+  JIT_DISCOVERED=0
+  JIT_DISCOVERY_ERRORS=0
+  JIT_CANDIDATE_DISCOVERED=false
+  for repo in $GH_REPOS; do
+    key="${repo,,}"
+    targets["$key"]="$repo"
+    explicit["$key"]=1
+  done
+  if [ -n "${JIT_DISCOVERY_OWNER:-}" ]; then
+    if discovered="$(jit_discover_repos)"; then
+      while IFS= read -r repo; do
+        [ -n "$repo" ] || continue
+        key="${repo,,}"
+        [ -z "${targets[$key]+set}" ] || continue
+        targets["$key"]="$repo"
+        JIT_DISCOVERED=$((JIT_DISCOVERED+1))
+      done <<< "$discovered"
+    else
+      # Incomplete discovery never widens the target set. Explicitly monitored
+      # repositories should still receive jobs during a catalogue/API outage.
+      JIT_DISCOVERY_ERRORS=$((JIT_DISCOVERY_ERRORS+1))
+    fi
+  fi
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    repo="${targets[$key]}"
+    if ! jobs="$(jit_list_jobs "$repo" "$1")"; then
+      # An automatically discovered repository can disable Actions or deny
+      # API access; it must not block all other owned repositories.
+      [ -z "${explicit[$key]+set}" ] || return 1
+      JIT_DISCOVERY_ERRORS=$((JIT_DISCOVERY_ERRORS+1))
+      continue
+    fi
     jobs="$(jq -cs 'unique_by(.id)' <<< "$jobs")" || return 1
     if [ "${JIT_WORKERS:-[]}" != '[]' ]; then
       JIT_WORKERS="$(jq -c --arg repo "$repo" --argjson jobs "$jobs" '
@@ -313,8 +412,11 @@ jit_candidate() {
     served="$(cat "$JIT_STATE/served.${repo//\//+}" 2>/dev/null || true)"
     [[ "$served" =~ ^[0-9]{1,14}$ ]] || served=0
     candidates+="$served|$oldest|$repo"$'\n'
-  done
+  done < <(printf '%s\n' "${!targets[@]}" | sed '/^$/d' | sort)
   JIT_CANDIDATE="$(printf %s "$candidates" | sort -t'|' -k1,1n -k2,2 -k3,3 | head -1 | cut -d'|' -f3)"
+  if [ -n "$JIT_CANDIDATE" ] && [ -z "${explicit[${JIT_CANDIDATE,,}]+set}" ]; then
+    JIT_CANDIDATE_DISCOVERED=true
+  fi
 }
 
 jit_admit() {
@@ -328,7 +430,8 @@ jit_admit() {
 jit_tick() {
   local containers labels static active=0 JIT_WORKERS='[]'
   local -A JIT_IDLE=()
-  local JIT_ACTIVE JIT_QUEUED JIT_CANDIDATE
+  local JIT_ACTIVE JIT_QUEUED JIT_CANDIDATE JIT_CANDIDATE_DISCOVERED=false
+  local JIT_DISCOVERED=0 JIT_DISCOVERY_ERRORS=0
   containers="$(docker ps -a --filter "label=$JIT_LABEL=true" --format '{{.Names}}|{{.State}}')" ||
     { jit_diagnostic "Docker inventory unavailable" 0 -1 '' error; return 1; }
   jit_reconcile "$containers" ||
@@ -350,6 +453,10 @@ jit_tick() {
     { jit_diagnostic "Job polling paused. Check Actions read access and API limits." "$active" -1 '' error; return 1; }
   if [ "$active" -ge "$RUNNER_COUNT" ]; then
     jit_diagnostic "Concurrent runner limit reached" "$active" "$JIT_QUEUED"
+  elif [ "$JIT_QUEUED" = 0 ] && [ "$JIT_DISCOVERY_ERRORS" -gt 0 ]; then
+    jit_diagnostic "Owned repository discovery incomplete. Check account, Actions permissions and API limits." "$active" "$JIT_QUEUED" '' warning
+  elif [ "$JIT_QUEUED" = 0 ] && [ -n "${JIT_DISCOVERY_OWNER:-}" ]; then
+    jit_diagnostic "Waiting for a matching GitHub job · $JIT_DISCOVERED additional owned repositories discovered" "$active" "$JIT_QUEUED"
   elif [ "$JIT_QUEUED" = 0 ]; then
     jit_diagnostic "Waiting for a matching GitHub job" "$active" "$JIT_QUEUED"
   elif [ -z "$JIT_CANDIDATE" ]; then
@@ -358,7 +465,7 @@ jit_tick() {
     jit_diagnostic "Host resource policy paused new allocations" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE" warning
   elif ! printf '%s\n' "$(date +%s%3N)" > "$JIT_STATE/served.${JIT_CANDIDATE//\//+}"; then
     jit_diagnostic "Could not persist repository scheduling order" "$active" "$JIT_QUEUED" '' error
-  elif ! GH_API_BACKGROUND=1 gh_api GET "/repos/$JIT_CANDIDATE" | jq -e '.private == true' >/dev/null; then
+  elif ! GH_API_BACKGROUND=1 jit_verify_repository "$JIT_CANDIDATE" "$JIT_CANDIDATE_DISCOVERED"; then
     jit_diagnostic "JIT requires a verified private repository" "$active" "$JIT_QUEUED" "$JIT_CANDIDATE" error
     return 1
   elif jit_launch "$JIT_CANDIDATE" "$labels"; then

@@ -55,6 +55,97 @@ echo 200 > "$JIT_STATE/served.owner+beta"
 jit_candidate "$labels"
 [ "$JIT_CANDIDATE" = owner/alpha ]
 
+# Auto-discovery is an opt-in bound to the PAT's authenticated owner.
+# Exercise complete pagination, case-insensitive deduplication, and filtering
+# without exposing credentials or making real network calls.
+(
+  JIT_DISCOVERY_OWNER=Owner
+  GH_REPOS="owner/Alpha owner/beta"
+  gh_api() {
+    [ "$1" = GET ] || return 1
+    case "$2" in
+      /user) printf '{"login":"%s"}\n' "${MOCK_LOGIN:-owner}" ;;
+      */user/repos*page=1)
+        # 100 records force a second page; only alpha is eligible.
+        jq -cn '[range(99) | {full_name:("owner/ignored"+(.|tostring)),owner:{login:"owner"},private:false,archived:false,disabled:false,permissions:{admin:true}}] +
+          [{full_name:"owner/alpha",owner:{login:"owner"},private:true,archived:false,disabled:false,permissions:{admin:true}}]' ;;
+      */user/repos*page=2)
+        case "${MOCK_CATALOG:-normal}" in
+          fail) return 1 ;;
+          malformed) printf '{"error":"invalid response"}\n' ;;
+          normal) cat <<'JSON'
+[
+  {"full_name":"Owner/Aurora","owner":{"login":"OWNER"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}},
+  {"full_name":"owner/beta","owner":{"login":"owner"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}},
+  {"full_name":"owner/inaccessible-actions","owner":{"login":"owner"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}},
+  {"full_name":"owner/public","owner":{"login":"owner"},"private":false,"archived":false,"disabled":false,"permissions":{"admin":true}},
+  {"full_name":"owner/archived","owner":{"login":"owner"},"private":true,"archived":true,"disabled":false,"permissions":{"admin":true}},
+  {"full_name":"owner/disabled","owner":{"login":"owner"},"private":true,"archived":false,"disabled":true,"permissions":{"admin":true}},
+  {"full_name":"owner/no-admin","owner":{"login":"owner"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":false}},
+  {"full_name":"someone/foreign","owner":{"login":"someone"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}},
+  {"full_name":"someone/spoof","owner":{"login":"owner"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}}
+]
+JSON
+          ;;
+        esac ;;
+      /repos/owner/aurora)
+        [ "${GH_API_NO_CACHE:-0}" = 1 ] || return 1
+        case "${MOCK_VERIFY:-normal}" in
+          normal) printf '{"full_name":"Owner/Aurora","owner":{"login":"Owner"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}}\n' ;;
+          public) printf '{"full_name":"owner/aurora","owner":{"login":"owner"},"private":false,"archived":false,"disabled":false,"permissions":{"admin":true}}\n' ;;
+          transferred) printf '{"full_name":"other/aurora","owner":{"login":"other"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":true}}\n' ;;
+          revoked) printf '{"full_name":"owner/aurora","owner":{"login":"owner"},"private":true,"archived":false,"disabled":false,"permissions":{"admin":false}}\n' ;;
+        esac ;;
+      *) return 1 ;;
+    esac
+  }
+  expected=$'owner/alpha\nowner/aurora\nowner/beta\nowner/inaccessible-actions'
+  [ "$(jit_discover_repos)" = "$expected" ]
+  if MOCK_LOGIN=other jit_discover_repos >/dev/null; then exit 1; fi
+  if MOCK_CATALOG=fail jit_discover_repos >/dev/null; then exit 1; fi
+  if MOCK_CATALOG=malformed jit_discover_repos >/dev/null 2>&1; then exit 1; fi
+  jit_verify_repository owner/aurora true
+  for scenario in public transferred revoked; do
+    if MOCK_VERIFY="$scenario" jit_verify_repository owner/aurora true; then exit 1; fi
+  done
+  jit_list_jobs() {
+    case "$1" in
+      owner/Alpha|owner/alpha|owner/beta) printf '{"id":55,"status":"queued","created_at":"2026-04-04"}\n' ;;
+      owner/aurora) printf '{"id":56,"status":"queued","created_at":"2026-04-01"}\n' ;;
+      owner/inaccessible-actions) return 1 ;;
+      *) echo "Unexpected repo: $1" >&2; return 1 ;;
+    esac
+  }
+  # Empty discovery must not destroy the explicit list or allocate from a
+  # partial catalogue; failures of an individual discovered repo are isolated.
+  JIT_WORKERS='[]'
+  JIT_IDLE=()
+  jit_candidate "$labels"
+  [ "$JIT_CANDIDATE" = owner/aurora ]
+  [ "$JIT_CANDIDATE_DISCOVERED" = true ]
+  [ "$JIT_DISCOVERED" = 2 ]
+  [ "$JIT_DISCOVERY_ERRORS" = 1 ]
+  [ "$JIT_QUEUED" = 3 ]
+  [ "$GH_REPOS" = "owner/Alpha owner/beta" ]
+  MOCK_CATALOG=fail jit_candidate "$labels"
+  [ "$JIT_DISCOVERY_ERRORS" = 1 ]
+  [ "$JIT_DISCOVERED" = 0 ]
+  [ "$JIT_CANDIDATE_DISCOVERED" = false ]
+  [ "$JIT_QUEUED" = 2 ]
+  # With discovery disabled, a fresh repo is never scheduled.
+  JIT_DISCOVERY_OWNER='' jit_candidate "$labels"
+  [ "$JIT_DISCOVERED" = 0 ]
+  [ "$JIT_DISCOVERY_ERRORS" = 0 ]
+  [ "$JIT_CANDIDATE_DISCOVERED" = false ]
+  [ "$JIT_QUEUED" = 2 ]
+  # Discovery-only configuration can schedule even without explicit targets.
+  GH_REPOS='' jit_candidate "$labels"
+  [ "$JIT_CANDIDATE" = owner/aurora ]
+  [ "$JIT_CANDIDATE_DISCOVERED" = true ]
+  [ "$JIT_QUEUED" = 3 ]
+)
+printf '%s\n' 'github-jit: automatic private repository discovery and admission checks passed'
+
 name=ci-runner-jit-test
 # Read journals from releases that used the container name at GitHub as well.
 jq -n --argjson created "$(date +%s)" '{repository:"owner/alpha", created:$created}' > "$JIT_STATE/$name.json"

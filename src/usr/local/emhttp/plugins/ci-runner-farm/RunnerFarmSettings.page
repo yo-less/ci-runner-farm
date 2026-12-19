@@ -57,7 +57,7 @@ $defaults = [
   'DASHBOARD_WIDGET_ENABLE'=>'true',
   'AUTOSCALE'=>'false', 'AUTOSCALE_MIN'=>'2', 'AUTOSCALE_MAX'=>'16', 'AUTOSCALE_MIN_IDLE'=>'2',
   'AUTOSCALE_STEP'=>'2', 'AUTOSCALE_INTERVAL'=>'30', 'AUTOSCALE_IDLE_GRACE'=>'5',
-  'GITHUB_ALLOCATION'=>'static', 'JIT_POLL_INTERVAL'=>'30', 'JIT_RUNNER_GROUP_ID'=>'1',
+  'GITHUB_ALLOCATION'=>'static', 'JIT_POLL_INTERVAL'=>'30', 'JIT_DISCOVERY_OWNER'=>'', 'JIT_RUNNER_GROUP_ID'=>'1',
   'DEPLOY_RULES'=>'',
   'DEPLOY_ENABLED'=>'false',
   'DEPLOY_REPO'=>'yo-less/notenmanager',
@@ -383,7 +383,14 @@ _(GitHub allocation)_:
 : <select name="GITHUB_ALLOCATION" style="min-width:12em"><option value="static" <?=crf_sel($cfg,'GITHUB_ALLOCATION','static')?>>Static round-robin</option><option value="jit" <?=crf_sel($cfg,'GITHUB_ALLOCATION','jit')?>>Dynamic JIT</option></select>
 
 :crf_github_allocation_plug:
-> Dynamic JIT starts a runner when a matching job is queued in a configured private repository. Drain the previous fleet before switching modes.
+> Dynamic JIT starts a runner when a matching job is queued in an explicitly monitored or automatically discovered private repository. Drain the previous fleet before switching modes.
+:end
+
+_(JIT auto-discovery owner)_:
+: <input type="text" name="JIT_DISCOVERY_OWNER" value="<?=crf_g($cfg,'JIT_DISCOVERY_OWNER','')?>" pattern="[A-Za-z0-9][A-Za-z0-9-]*" placeholder="e.g. yo-less (blank = off)" autocomplete="off">
+
+:crf_jit_discovery_owner_plug:
+> Optional, Dynamic JIT only. Enter the login of your authenticated GitHub personal account once to automatically monitor its private, active repositories where the credential has administrator access. The explicitly monitored list remains in effect; public repositories and repositories belonging to other accounts are never automatically added. Matching queued jobs in these repositories can execute on this host. This setting does not enable automatic deployment or change repository access.
 :end
 
 _(JIT poll interval)_:

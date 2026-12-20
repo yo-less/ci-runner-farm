@@ -296,6 +296,16 @@ switch ($action) {
       : ['ok' => false, 'error' => $error]);
     break;
 
+  case 'dashboard-json':
+    [$out, $rc] = run_json('timeout 5 ' . escapeshellarg($SCRIPT) . ' dashboard-json');
+    if ($rc !== 0 || $out === '') {
+      http_response_code(503);
+      echo crf_json(['ok' => false]);
+    } else {
+      echo $out;
+    }
+    break;
+
   case 'status-json':
     [$out, $rc] = run_json(escapeshellarg($SCRIPT) . ' status-json');
     // runner-farm.sh already emits JSON; pass it through verbatim. Empty stdout means

@@ -164,4 +164,20 @@ console.log('Arcon header swaps sharp vector logos on light, dark and changed ba
    assert.equal(indicators.dataset.visible,'false');
    send(null);
    assert.equal(indicators.dataset.visible,'false');
+   ctx.csrf_token = 'test-token';
+   ctx.URLSearchParams = URLSearchParams;
+   ctx.AbortSignal = AbortSignal;
+   let closed = false;
+   stream.close = () => { closed = true; };
+   ctx.fetch = async (url, options) => {
+     assert.equal(closed, true);
+     assert.equal(url, '/plugins/ci-runner-farm/include/exec.php');
+     assert.equal(options.body.get('action'), 'dashboard-json');
+     return {ok:true,json:async()=>({navbar_active:1,sampled_at:Math.floor(time/1000)})};
+   };
+   timer().then(() => {
+     ctx.raf();
+     assert.equal(indicators.dataset.visible,'true');
+     assert.equal(indicators.children[0].textContent,'1');
+   });
  }

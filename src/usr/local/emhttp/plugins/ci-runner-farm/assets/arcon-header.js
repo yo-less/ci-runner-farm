@@ -207,10 +207,12 @@
       // Subscribe to the existing shared aggregate publisher, never poll
       // GitHub or the full Fleet endpoint from a navbar.
       const stream = new EventSource('/sub/ci_runner_farm');
+      let lastReceived = Date.now();
+      let polling = false;
+      let pendingRequest = false;
+      let nextPoll = 0;
       const clear = () => { active = 0; lastSample = 0; schedule(); };
-      stream.onmessage = event => {
-        let data;
-        try { data = JSON.parse(event.data); } catch { clear(); return; }
+      const receive = data => {
         const now = Date.now() / 1000;
         const sample = data?.sampled_at;
         const count = data?.navbar_active;
@@ -218,11 +220,34 @@
             now - sample > 24 || !Number.isSafeInteger(count) || count < 0 || count > 1000) {
           clear(); return;
         }
-        active = count; lastSample = sample; schedule();
+        active = count; lastSample = sample; lastReceived = Date.now(); schedule();
+      };
+      stream.onmessage = event => {
+        try { receive(JSON.parse(event.data)); } catch { clear(); }
       };
       stream.onerror = clear;
-      setInterval(() => {
+      setInterval(async () => {
         if (lastSample && Date.now() / 1000 - lastSample > 24) clear();
+        if (document.hidden || typeof fetch !== 'function' || pendingRequest || Date.now() < nextPoll) return;
+        const csrf = globalThis.csrf_token || config?.csrfToken;
+        if (!csrf) return;
+        if (!polling) {
+          if (Date.now() - lastReceived < 12000) return;
+          // Release the stalled connection before making a short status request.
+          stream.close();
+          polling = true;
+        }
+        pendingRequest = true;
+        nextPoll = Date.now() + 12000;
+        try {
+          const response = await fetch('/plugins/ci-runner-farm/include/exec.php', {
+            method: 'POST',
+            body: new URLSearchParams({action: 'dashboard-json', csrf_token: csrf}),
+            signal: AbortSignal.timeout(7000)
+          });
+          if (response.ok) receive(await response.json());
+        } catch { /* The next visible poll retries. */ }
+        finally { pendingRequest = false; }
       }, 4000);
     }
     update();

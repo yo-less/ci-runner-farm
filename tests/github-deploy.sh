@@ -196,6 +196,44 @@ jq -e '.ok and (.workflows|index("image.yml"))!=null and (.steps|index("Publish 
 if deploy_choices yo-less/unmonitored main auto; then exit 1; fi
 printf '%s\n' 'github-deploy: automatic publication, ambiguous discovery, manual override and read-only workflow choices passed'
 
+# Health, source and digest checks stay mandatory on carried images.
+(
+  source src/usr/local/emhttp/plugins/ci-runner-farm/include/github-deploy.sh
+  DEPLOY_REPO=yo-less/aurora; DEPLOY_BRANCH=main; DEPLOY_SHA_LENGTH=12
+  GH_REPOS="$DEPLOY_REPO"; DEPLOY_SERVICE=playout; DEPLOY_SUFFIX=-playout
+  DEPLOY_WINDOW=23:30-01:30
+  deploy_config_valid
+  deploy_window_open 23:30; deploy_window_open 00:30
+  if deploy_window_open 01:30 || deploy_window_open 12:00; then exit 1; fi
+  DEPLOY_WINDOW=08:00-11:00
+  deploy_window_open 08:05
+  if deploy_window_open 07:55 || deploy_window_open 11:00; then exit 1; fi
+  if DEPLOY_WINDOW=24:10-07:00 deploy_config_valid || DEPLOY_SUFFIX=../bad deploy_config_valid; then exit 1; fi
+  image=ghcr.io/yo-less/aurora-playout
+  rev="$(printf 'b%.0s' {1..40})"; sha="$(printf 'c%.0s' {1..40})"
+  original_id="$expected_id"; health=CMD; branch_status=ahead
+  gh_api(){ jq -cn --arg r "$rev" --arg s "$branch_status" '{status:$s,merge_base_commit:{sha:$r}}'; }
+  deploy_docker(){
+    local img="$expected_id"
+    case "$1" in
+      ps) echo 123456789012 ;;
+      inspect) jq -cn '[["playout","playout"],["weather","weather"],["observations","weather"],["stray","bad/path"]]|map({State:{Running:true},Config:{Image:("ghcr.io/yo-less/aurora-"+.[1]+":latest"),Labels:{"com.docker.compose.project":"aurora","com.docker.compose.service":.[0],"com.docker.compose.project.working_dir":"/mnt/main/docker/compose-files/aurora"}}})' ;;
+      pull) return 0 ;;
+      image)
+        if [[ "$3" = *:sha-${rev:0:12} ]]; then img="$original_id"; fi
+        jq -cn --arg r "$rev" --arg img "$img" --arg check "$health" '[{Id:$img,Config:{Healthcheck:{Test:[$check]},Labels:{"org.opencontainers.image.source":"https://github.com/yo-less/aurora","org.opencontainers.image.revision":$r}}}]' ;;
+      *) return 1 ;;
+    esac
+  }
+  deploy_catalog_targets yo-less/aurora | jq -e 'length==3 and ([.[] | select(.suffix=="-weather")]|length)==2' >/dev/null
+  ref="$image:sha-${sha:0:12}"
+  deploy_verify_build "$ref"
+  [ "$build_sha" = "$rev" ] && [ "$expected" = "$expected_id" ] || exit 1
+  if original_id="$old_id" deploy_verify_build "$ref" || health=NONE deploy_verify_build "$ref" ||
+     branch_status=diverged deploy_verify_build "$ref"; then exit 1; fi
+)
+printf '%s\n' 'github-deploy: multi-image discovery, Berlin windows and carry verification passed'
+
 # Local inventory uses the live Compose labels and tag, not the preset.
 deploy_docker(){
   case "$1" in

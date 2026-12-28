@@ -10,6 +10,7 @@ deploy_rule_id() {
   {
     printf '%s\0' "$DEPLOY_REPO" "$DEPLOY_BRANCH" "$DEPLOY_WORKFLOW" "$DEPLOY_PUBLISH_STEP" \
       "$DEPLOY_PROJECT" "$DEPLOY_SERVICE" "$DEPLOY_DIRECTORY"
+    if [ -n "${DEPLOY_SUFFIX:-}" ]; then printf 'image=%s\0' "$DEPLOY_SUFFIX"; fi
     # Preserve the legacy Notenmanager identity and journal when migrating.
     if [ "${DEPLOY_TAG:-latest}" != latest ] || [ "${DEPLOY_SHA_LENGTH:-12}" != 12 ]; then
       printf '%s\0' "${DEPLOY_TAG:-latest}" "${DEPLOY_SHA_LENGTH:-12}"
@@ -17,7 +18,28 @@ deploy_rule_id() {
   } | sha256sum | cut -d' ' -f1
 }
 
+deploy_window_valid() {
+  local w="${DEPLOY_WINDOW:-}" clock='([01][0-9]|2[0-3]):[0-5][0-9]'
+  [ -z "$w" ] || { [[ "$w" =~ ^$clock-$clock$ ]] && [ "${w%-*}" != "${w#*-}" ]; }
+}
+
+deploy_window_open() {
+  local w="${DEPLOY_WINDOW:-}" now start end
+  [ -n "$w" ] || return 0
+  deploy_window_valid || return 1
+  now="${1:-$(TZ=Europe/Berlin date +%H:%M)}"
+  [[ "$now" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || return 1
+  start="${w%-*}"; end="${w#*-}"
+  if [[ "$start" < "$end" ]]; then
+    [[ ! "$now" < "$start" && "$now" < "$end" ]]
+  else
+    [[ ! "$now" < "$start" || "$now" < "$end" ]]
+  fi
+}
+
 deploy_config_valid() {
+  deploy_window_valid &&
+  [[ "${DEPLOY_SUFFIX:-}" =~ ^(-[a-z0-9]+([._-][a-z0-9]+)*)?$ ]] &&
   [[ "$DEPLOY_REPO" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*$ ]] &&
   [[ "$DEPLOY_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] &&
   [[ "${DEPLOY_MODE:-manual}" =~ ^(manual|auto)$ ]] &&
@@ -51,7 +73,7 @@ deploy_last() {
 }
 
 deploy_notice() {
-  local state="$1" message="$2" tmp old
+  local state="$1" message="$DEPLOY_SERVICE · $2" tmp old
   tmp="$(mktemp "$RUNDIR/deploy-status.XXXXXX")" || return 1
   old="$(jq -r '[.state,.message] | join("|")' "$DEPLOY_STATUS" 2>/dev/null)" || old=''
   jq -cn --arg rule "$rule" --arg state "$state" --arg message "$message" \
@@ -73,8 +95,8 @@ deploy_single_status_json() {
   if ! deploy_active || ! jit_daemon_running; then
     snapshot='{"state":"paused","message":"Deployment monitor is paused."}'
   fi
-  jq -cn --arg repository "$DEPLOY_REPO" --argjson snapshot "$snapshot" --argjson last "$last" \
-    '{enabled:true,repository:$repository,state:"monitoring",message:"Waiting for a successful production build."} + ($snapshot | del(.rule)) + {last:$last}'
+  jq -cn --arg repository "$DEPLOY_REPO" --arg service "$DEPLOY_SERVICE" --argjson snapshot "$snapshot" --argjson last "$last" \
+    '{enabled:true,repository:$repository,service:$service,state:"monitoring",message:"Waiting for a successful production build."} + ($snapshot | del(.rule)) + {last:$last}'
 }
 
 # Poll the unfiltered recent run list; choose the newest matching workflow
@@ -229,7 +251,7 @@ deploy_target() {
     DEPLOY_COMPOSE+=(-f "$real")
   done
   # Use an array, never eval or interpolate Compose paths into a shell.
-  config="$(cd "$stack" && deploy_docker "${DEPLOY_COMPOSE[@]}" config --format json 2>/dev/null)" || return 1
+  config="$(cd "$stack" && deploy_docker "${DEPLOY_COMPOSE[@]}" --profile '*' config --format json 2>/dev/null)" || return 1
   jq -e --arg service "$DEPLOY_SERVICE" --arg image "$image:${DEPLOY_TAG:-latest}" '
     .services[$service] as $s |
     $s.image==$image and ($s.healthcheck.disable // false)!=true and
@@ -252,8 +274,27 @@ deploy_image_id() {
       .Id | strings | select(test("^sha256:[a-f0-9]{64}$"))' <<<"$data"
 }
 
+# Aurora aliases unchanged images under the new commit. Require the exact
+# head tag, production tag AND the original verified build tag to agree.
+deploy_verify_build() {
+  local ref="$1" revision original data comparison
+  if expected="$(deploy_image_id "$ref")"; then return 0; fi
+  [ "$DEPLOY_REPO" = yo-less/aurora ] && [ "$DEPLOY_BRANCH" = main ] &&
+    [ "${DEPLOY_SHA_LENGTH:-12}" = 12 ] || return 1
+  data="$(deploy_docker image inspect "$ref")" || return 1
+  revision="$(jq -er '.[0].Config.Labels["org.opencontainers.image.revision"] | strings | select(test("^[a-f0-9]{40}$"))' <<<"$data")" || return 1
+  [ "$revision" != "$sha" ] || return 1
+  original="$image:sha-${revision:0:12}"
+  expected="$(sha="$revision" deploy_image_id "$ref")" || return 1
+  deploy_docker pull "$original" >/dev/null 2>&1 || return 1
+  [ "$(sha="$revision" deploy_image_id "$original")" = "$expected" ] || return 1
+  comparison="$(gh_api GET "/repos/$DEPLOY_REPO/compare/$revision...$sha?per_page=1")" || return 1
+  jq -e --arg rev "$revision" '.status=="ahead" and .merge_base_commit.sha==$rev' <<<"$comparison" >/dev/null || return 1
+  build_sha="$revision"
+}
+
 deploy_update() {
-  local expected current_rule latest final ids
+  local expected current_rule latest final ids build_sha="$sha"
   local DEPLOY_STACK DEPLOY_CONTAINER DEPLOY_CURRENT_IMAGE DEPLOY_CURRENT_HEALTH
   local -a DEPLOY_COMPOSE=()
   # Verify the host target before accessing the registry. Never start a stopped
@@ -264,9 +305,9 @@ deploy_update() {
   fi
   deploy_notice deploying "Verifying published commit image." || return 1
   if ! deploy_docker pull "$image:sha-${sha:0:${DEPLOY_SHA_LENGTH:-12}}" >/dev/null 2>&1 ||
-     ! expected="$(deploy_image_id "$image:sha-${sha:0:${DEPLOY_SHA_LENGTH:-12}}")" ||
+     ! deploy_verify_build "$image:sha-${sha:0:${DEPLOY_SHA_LENGTH:-12}}" ||
      ! deploy_docker pull "$image:${DEPLOY_TAG:-latest}" >/dev/null 2>&1 ||
-     ! latest="$(deploy_image_id "$image:${DEPLOY_TAG:-latest}")" || [ "$latest" != "$expected" ]; then
+     ! latest="$(sha="$build_sha" deploy_image_id "$image:${DEPLOY_TAG:-latest}")" || [ "$latest" != "$expected" ]; then
     deploy_notice error "Published tags or OCI labels do not match, or the host cannot pull GHCR. No service changed."
     return 1
   fi
@@ -278,7 +319,7 @@ deploy_update() {
     return 0
   fi
   # Re-inspect to protect against a manual stop or target reconfiguration.
-  if ! deploy_target 2>/dev/null || [ "$(deploy_image_id "$image:${DEPLOY_TAG:-latest}")" != "$expected" ]; then
+  if ! deploy_target 2>/dev/null || [ "$(sha="$build_sha" deploy_image_id "$image:${DEPLOY_TAG:-latest}")" != "$expected" ]; then
     deploy_notice error "Target or local latest image changed during verification. No service changed."
     return 1
   fi
@@ -289,6 +330,10 @@ deploy_update() {
     fi
     deploy_notice error "Published image is already running but is not healthy. Inspect the service."
     return 1
+  fi
+  if ! deploy_window_open; then
+    deploy_notice monitoring "Window closed during verification. Waiting for $DEPLOY_WINDOW Europe/Berlin."
+    return 0
   fi
   # Journal before recreation. Do not retry an interrupted or failed mutation
   # for the same run attempt, and never roll back a possibly migrated database.
@@ -351,7 +396,7 @@ deploy_tick_locked() {
     sha="$(jq -er '.head_sha | strings | select(test("^[a-f0-9]{40}$"))' <<<"$run")" ||
     { deploy_notice error "Invalid GitHub run metadata. No deployment."; return 1; }
   key="$id/$attempt"
-  image="ghcr.io/$DEPLOY_REPO"
+  image="ghcr.io/$DEPLOY_REPO${DEPLOY_SUFFIX:-}"
   last="$(deploy_last "$rule")" || { deploy_notice error "Deployment journal unreadable; refusing to mutate service."; return 1; }
   if jq -e --arg key "$key" '.key==$key' <<<"$last" >/dev/null; then
     if jq -e '.result=="success"' <<<"$last" >/dev/null; then
@@ -375,6 +420,10 @@ deploy_tick_locked() {
     else
       deploy_notice error "Publication step '$DEPLOY_PUBLISH_STEP' not verified. Check its exact name and Arcon runner labels, or use automatic detection."
     fi
+    return 0
+  fi
+  if ! deploy_window_open; then
+    deploy_notice monitoring "Waiting for $DEPLOY_WINDOW Europe/Berlin."
     return 0
   fi
   deploy_update
@@ -401,7 +450,7 @@ deploy_rules_json() {
     if length!=1 then error("invalid deployment encoding") else .[0] end |
     if type!="array" or length>20 then error("invalid deployment list")
     elif any(.[]; type!="object" or
-      ([.enabled,.repo,.branch,.workflow,.step,.project,.service,.directory,.tag,.shaLength] |
+      ([.enabled,.repo,.branch,.workflow,.step,.project,.service,.directory,.tag,.shaLength,(.suffix // ""),(.window // "")] |
        any(.[]; if type!="string" then true else length>1024 or (explode|any(.<32)) end)) or
       (.enabled!="true" and .enabled!="false") or
       ((.mode // "manual")!="manual" and (.mode // "manual")!="auto")) then error("invalid deployment rule")
@@ -420,13 +469,15 @@ deploy_bind_rule() {
   DEPLOY_PROJECT="$(jq -er '.project' <<<"$row")" &&
   DEPLOY_SERVICE="$(jq -er '.service' <<<"$row")" &&
   DEPLOY_DIRECTORY="$(jq -er '.directory' <<<"$row")" &&
+  DEPLOY_SUFFIX="$(jq -er '.suffix // ""' <<<"$row")" &&
+  DEPLOY_WINDOW="$(jq -er '.window // ""' <<<"$row")" &&
   DEPLOY_TAG="$(jq -er '.tag' <<<"$row")" &&
   DEPLOY_SHA_LENGTH="$(jq -er '.shaLength' <<<"$row")" &&
   DEPLOY_MODE="$(jq -er '.mode // "manual" | select(.=="manual" or .=="auto")' <<<"$row")"
 }
 
 deploy_rule_still_enabled() (
-  local wanted="$1" rows row expected_mode="${DEPLOY_MODE:-manual}"
+  local wanted="$1" rows row expected_window="${DEPLOY_WINDOW:-}" expected_mode="${DEPLOY_MODE:-manual}"
   # The reload runs in a subshell: never clobber the active rule's values.
   load_cfg
   reload_secret_files || return 1
@@ -434,7 +485,7 @@ deploy_rule_still_enabled() (
   while IFS= read -r row; do
     deploy_bind_rule "$row" || return 1
     if deploy_active && deploy_config_valid && [ "$(deploy_rule_id)" = "$wanted" ] &&
-      [ "${DEPLOY_MODE:-manual}" = "$expected_mode" ]; then
+      [ "${DEPLOY_WINDOW:-}" = "$expected_window" ] && [ "${DEPLOY_MODE:-manual}" = "$expected_mode" ]; then
       return 0
     fi
   done < <(jq -c '.[]' <<<"$rows")
@@ -501,11 +552,16 @@ deploy_catalog_targets() {
   raw="$(deploy_docker inspect "${containers[@]}")" || return 1
   jq -ce --arg repo "$repo" '
     if type!="array" then error("invalid inventory") else
-    [ .[] | select(.State.Running==true and (.State.Health.Status|type)=="string") |
+    [ .[] | select(.State.Running==true) |
       .Config.Labels as $l | .Config.Image as $image |
-      select(($image|type)=="string" and ($image|startswith("ghcr.io/"+$repo+":"))) |
+      ("ghcr.io/"+$repo) as $base |
+      select(($image|type)=="string" and ($image|startswith($base)) and ($image|contains("@")|not)) |
+      ($image|ltrimstr($base)|split(":")) as $parts |
+      select(($parts|length)==2 and ($parts[0]|test("^(-[a-z0-9]+([._-][a-z0-9]+)*)?$"))) |
+      select($parts[0]!="" or (.State.Health.Status|type)=="string") |
       {project:$l["com.docker.compose.project"],service:$l["com.docker.compose.service"],
-       directory:$l["com.docker.compose.project.working_dir"],tag:($image|split(":")|last)} |
+       directory:$l["com.docker.compose.project.working_dir"],tag:$parts[1]} +
+       (if $parts[0]=="" then {} else {suffix:$parts[0]} end) |
       select(([.project,.service,.directory,.tag]|all(.[];type=="string" and length>0)) and
         (.directory|startswith("/mnt/")) and (.tag|test("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"))) ] |
     group_by([.project,.service]) | map(select(length==1)|.[0]) end' <<<"$raw"

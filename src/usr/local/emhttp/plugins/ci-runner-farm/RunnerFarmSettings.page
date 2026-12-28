@@ -479,7 +479,7 @@ _(Run jobs as root)_:
 ### Automatic deployment
 
 <div id="crfs-deploy-editor">
-  <p class="crf-muted">Choose trusted production workflows and running Compose services. Automatic detection finds successful image-publication steps and verifies the actual published commit image. Select a specific workflow if several publish images. Deployments are serialized; each target has its own journal and health verification. Apply saves the list. New targets are disabled until explicitly enabled.</p>
+  <p class="crf-muted">Choose trusted production workflows and running Compose services. Automatic detection finds successful image-publication steps and verifies the actual published commit image. Select a specific workflow if several publish images. Deployments are serialized; each target has its own journal and health verification. Apply saves the list. Add sibling services from the same stack, then enable each one you want. New targets start disabled. Leave the Berlin window empty for immediate updates, or enter 02:00-03:00. Overnight windows are supported. Updating live audio can interrupt playback.</p>
   <input type="hidden" name="DEPLOY_RULES" id="crfs-deploy-rules" value="<?=crf_g($cfg,'DEPLOY_RULES')?>">
   <div id="crfs-deploy-list"></div>
   <div class="crfs-deploy-add"><select id="crfs-deploy-preset" aria-label="Deployment preset"><option value="custom">Custom target</option><option value="notenmanager">Notenmanager</option><option value="compass">Compass</option><option value="atlas">Atlas Current</option></select><button type="button" class="crf-control" id="crfs-deploy-add">Add deployment target</button></div>
@@ -1196,7 +1196,7 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
   }catch{rules=[];invalid=true;error.textContent='Saved deployment list is unreadable. Reset to defaults before replacing it.';}
   const encode=()=>btoa(Array.from(new TextEncoder().encode(JSON.stringify(rules)),b=>String.fromCharCode(b)).join(''));
   const save=()=>{if(!invalid)hidden.value=encode();};
-  const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow (filename or auto)'],['step','Publication step (manual mode)'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
+  const fields=[['repo','Repository'],['branch','Production branch'],['workflow','Workflow (filename or auto)'],['step','Publication step (manual mode)'],['project','Compose project'],['service','Compose service'],['directory','Stack directory'],['suffix','GHCR image suffix (optional)'],['window','Berlin window (HH:MM-HH:MM)'],['tag','Production image tag'],['shaLength','Commit tag SHA length']];
   // Monitoring changes are staged in the same form as deployment changes.
   const monitoredRepos=()=>form.elements.GH_REPOS.value.trim().split(/\s+/).filter(Boolean);
   const isMonitored=repo=>monitoredRepos().some(r=>r.toLowerCase()===repo.toLowerCase());
@@ -1218,6 +1218,7 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
   }
   function applyTarget(rule,target){
     for(const key of ['project','service','directory','tag'])rule[key]=target[key];
+    rule.suffix=target.suffix||'';
   }
   async function localTargets(repo){
     const result=await crfPost({action:'deployment-targets',repo});
@@ -1229,7 +1230,7 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     for(const [index,rule] of rules.entries()){
       const row=document.createElement('details');row.className='crfs-deploy-row';
       const summary=document.createElement('summary');
-      const heading=()=>summary.textContent=(rule.repo||'New deployment')+' · '+(rule.enabled==='true'?'Enabled':'Disabled');
+      const heading=()=>summary.textContent=(rule.repo||'New deployment')+(rule.service?' · '+rule.service:'')+' · '+(rule.enabled==='true'?'Enabled':'Disabled');
       heading();row.append(summary);
       const fieldsBox=document.createElement('div');fieldsBox.className='crfs-deploy-fields';
       const enabled=document.createElement('label'), toggle=document.createElement('input');
@@ -1315,7 +1316,8 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
       const choose=target=>{
         if(rule.repo!==foundRepo){localStatus.textContent='Repository changed. Detect again.';return;}
         applyTarget(rule,target);
-        for(const key of ['project','service','directory','tag'])controls[key].value=rule[key];
+        for(const key of ['project','service','directory','tag','suffix'])controls[key].value=rule[key];
+        heading();
         save();localStatus.textContent='Compose target filled from running container. Review and Apply.';
       };
       scan.addEventListener('click',async()=>{
@@ -1325,15 +1327,37 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
           found=await localTargets(foundRepo);
           if(rule.repo!==foundRepo){localStatus.textContent='Repository changed. Detect again.';return;}
           if(found.length===1){choose(found[0]);return;}
-          if(!found.length){localStatus.textContent='No matching running Compose service with a health check. Check the image or enter the target manually.';return;}
+          if(!found.length){localStatus.textContent='No matching running Compose service. Check the image or enter the target manually.';return;}
           targetSelect.replaceChildren();
-          found.forEach((target,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=target.project+' / '+target.service+' · '+target.tag+' · '+target.directory;targetSelect.append(option);});
+          found.forEach((target,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=target.project+' / '+target.service+' · '+foundRepo+(target.suffix||'')+':'+target.tag+' · '+target.directory;targetSelect.append(option);});
           targetSelect.hidden=false;use.hidden=false;localStatus.textContent='Choose the intended service.';
         }catch(e){localStatus.textContent=String(e.message||e);}
         finally{scan.disabled=false;}
       });
       use.addEventListener('click',()=>{const target=found[Number(targetSelect.value)];if(target)choose(target);});
-      local.append(scan,targetSelect,use,localStatus);row.append(local);
+      const siblings=document.createElement('button');
+      siblings.type='button';siblings.className='crf-control';siblings.textContent='Add sibling services';
+      siblings.addEventListener('click',async()=>{
+        const {repo,project,directory}=rule;
+        if(!repo||!project||!directory){localStatus.textContent='Choose a stack first.';return;}
+        siblings.disabled=true;
+        try{
+          const targets=await localTargets(repo);
+          if(!rules.includes(rule)||repo!==rule.repo||project!==rule.project||directory!==rule.directory)return;
+          const missing=targets.filter(t=>t.project===project&&t.directory===directory&&
+            !rules.some(r=>r.project===project&&r.service===t.service));
+          if(!missing.length){localStatus.textContent='No new running services in this stack.';return;}
+          if(rules.length+missing.length>20)throw Error('Too many targets. Add individual services instead.');
+          for(const target of missing){
+            const copy={...rule,enabled:'false',window:''};
+            applyTarget(copy,target);rules.push(copy);
+          }
+          save();render();
+          for(const added of Array.from(list.children).slice(-missing.length))added.open=true;
+        }catch(e){localStatus.textContent=String(e.message||e);}
+        finally{siblings.disabled=false;}
+      });
+      local.append(scan,targetSelect,use,siblings,localStatus);row.append(local);
       const remove=document.createElement('button');remove.type='button';remove.className='crf-control';remove.textContent='Remove target';
       remove.addEventListener('click',()=>{removeRuleAt(index,message=>window.confirm(message));save();render();});row.append(remove);
       list.append(row);
@@ -1399,7 +1423,12 @@ document.getElementById('crfs-color-scheme').addEventListener('submit', async ev
     finally{repoAdd.disabled=false;}
   });
   form.addEventListener('submit',event=>{
-    if(invalid||rules.some(r=>r.enabled==='true'&&fields.some(([k])=>!r[k]&&!(k==='step'&&r.mode==='auto')))||
+    const clock=/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/;
+    if(rules.some(r=>(r.suffix&&!/^-[a-z0-9]+([._-][a-z0-9]+)*$/.test(r.suffix))||
+        (r.window&&(!clock.test(r.window)||r.window.slice(0,5)===r.window.slice(-5))))){
+      event.preventDefault();window.crfSettingsSelectDeployments?.();error.textContent='Check image suffix (for example -playout) and Berlin window (for example 02:00-03:00).';return;
+    }
+    if(invalid||rules.some(r=>r.enabled==='true'&&fields.some(([k])=>!['suffix','window'].includes(k)&&!r[k]&&!(k==='step'&&r.mode==='auto')))||
        rules.some(r=>r.enabled==='true'&&(!r.directory.startsWith('/mnt/')||!form.elements.GH_REPOS.value.trim().split(/\s+/).some(repo=>repo.toLowerCase()===r.repo)))||
        rules.some(r=>r.enabled==='true'&&r.mode==='manual'&&r.workflow==='auto')||
        new Set(rules.filter(r=>r.enabled==='true').map(r=>r.project+'/'+r.service)).size!==rules.filter(r=>r.enabled==='true').length||

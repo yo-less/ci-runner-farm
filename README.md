@@ -48,6 +48,14 @@ recreations and survives reboot. Check Fleet for deployment status. No
 automatic rollback or volume changes are performed. The runner receives no
 additional privileges or deployment credential. Other projects are unaffected.
 
+### Multi-image Compose projects
+
+Expand a saved repository and choose **Add sibling services**. The editor lists running services in the same Compose project and directory using the repository image or a suffix such as `-playout`. Existing targets are preserved. Review the image suffix, tag and workflow for each new target, enable the ones you want, then Apply. Services can share one image. Profile services are resolved from the full Compose configuration. A running suffixed container can be discovered before its first health-checked release. Replacement images must always define a health check.
+
+The optional daily start window uses Europe/Berlin time, e.g. `23:30-01:30`. The start is inclusive and the end exclusive. Blank allows updates at any time. The scheduler checks again before recreation. Audio may be interrupted. Previously enabled services retain their own settings and journals.
+
+Aurora main publishes commit aliases for carried images. For an older OCI revision the verifier also checks the original build tag, source, image ID, health check and GitHub ancestry. The current commit tag and production tag must match. A healthy service running that image stays in place.
+
 ## Arcon: host BuildKit cache maintenance
 
 Settings → BuildKit cache enables periodic garbage collection of the local
